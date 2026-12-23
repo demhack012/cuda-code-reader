@@ -8,12 +8,18 @@
 
 namespace dm {
 
-enum class Format : uint8_t { DataMatrix, QRCode, Code128, EAN13, EAN8, UPCE, Code39, ITF, Code93, Codabar, Count };  // EAN13 includes UPC-A
+enum class Format : uint8_t { DataMatrix, QRCode, Code128, EAN13, EAN8, UPCE, Code39, ITF, Code93, Codabar,
+    Code11, MSI, Industrial25, Matrix25, Pharmacode, Count };  // EAN13 includes UPC-A
 constexpr unsigned formatBit(Format f) { return 1u << int(f); }
 constexpr unsigned kAllFormats = formatBit(Format::Count) - 1;
+// Types without a dependable check of their own. Off by default, since other patterns can pass for one of them.
+// Industrial25 includes 2 of 5 IATA, Matrix25 includes Data Logic. Check digits of these types stay in the text.
+constexpr unsigned kWeakFormats = formatBit(Format::Code11) | formatBit(Format::MSI) | formatBit(Format::Industrial25) | formatBit(Format::Matrix25) | formatBit(Format::Pharmacode);
+constexpr unsigned kDefaultFormats = kAllFormats & ~kWeakFormats;
 constexpr unsigned kLinearFormats = kAllFormats & ~(formatBit(Format::DataMatrix) | formatBit(Format::QRCode));
 inline const char* formatName(Format f) {
-    static const char* n[] = {"DataMatrix", "QR Code", "Code 128", "EAN-13", "EAN-8", "UPC-E", "Code 39", "ITF", "Code 93", "Codabar"};
+    static const char* n[] = {"DataMatrix", "QR Code", "Code 128", "EAN-13", "EAN-8", "UPC-E", "Code 39", "ITF", "Code 93", "Codabar",
+        "Code 11", "MSI", "2 of 5 Industrial", "2 of 5 Matrix", "Pharmacode"};
     static_assert(sizeof n / sizeof *n == size_t(Format::Count));
     return n[int(f)];
 }
@@ -25,6 +31,7 @@ struct DecodeResult {
     int payloadLen = 0;
     int sizeIdx = -1;
     bool isGs1 = false;
+    char addOn[6] = "";        // EAN/UPC: the 2 or 5 digits of an add-on symbol, if there is one
     bool mirrored = false;
     bool padValid = true;      // padding codewords match the 253-state sequence
     int numPads = 0;
@@ -44,6 +51,10 @@ struct DecodeResult {
             case Format::ITF: return "]I0";
             case Format::Code93: return "]G0";
             case Format::Codabar: return "]F0";
+            case Format::Code11: return "]H0";
+            case Format::MSI: return "]M0";
+            case Format::Industrial25: return "]S0";
+            case Format::Matrix25: case Format::Pharmacode: return "]X0";
             default: return isGs1 ? "]d2" : "]d1";
         }
     }

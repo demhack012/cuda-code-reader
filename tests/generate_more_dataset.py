@@ -15,11 +15,30 @@ def bars(sym, data, want=None, h=(25, 50), **kw):
         return np.repeat(m[:1], int(rng.integers(*h)), 0), (want(t) if want else t).encode("latin-1"), False
     return draw
 
+def luhn(s):
+    t = sum(q - 9 if q > 9 else q for q in (int(c) * (1 if i & 1 else 2) for i, c in enumerate(reversed(s)))); return s + str(-t % 10)
+def c11(s):
+    for wrap in (10, 9): s += "0123456789-"[sum((10 if c == "-" else int(c)) * (i % wrap + 1) for i, c in enumerate(reversed(s))) % 11]
+    return s
+def addon(rng):
+    """EAN/UPC with two or five more digits; the benchmark writes them after a space."""
+    s, n = [(15, 12), (34, 11), (10, 7)][rng.integers(3)]; t, a = g.rtext(rng, n, DIG), g.rtext(rng, int(rng.choice([2, 5])), DIG)
+    m, _ = z.encode(s, t + "+" + a); k = sum(int(c) * (3 if i % 2 == 0 else 1) for i, c in enumerate(reversed(t)))
+    full = ("0" if s == 34 else "") + t + str(-k % 10)
+    return np.repeat(m[:1], int(rng.integers(25, 50)), 0), (full + " " + a).encode(), False
 T = lambda rng, a, b, cs: g.rtext(rng, int(rng.integers(a, b)), cs)
 # name: (draw(rng) -> module matrix, payload bytes, gs1 flag; quiet zone; largest module size)
 KINDS = {
     "code93": (bars(25, lambda r: T(r, 4, 16, AN + "-. $/+%")), 10, 4.5),
     "codabar": (bars(18, lambda r: T(r, 1, 2, "ABCD") + T(r, 5, 16, DIG + "-$:/.+") + T(r, 1, 2, "ABCD")), 10, 4.5),
+    "addon": (addon, 10, 4.5),
+    "msi": (bars(47, lambda r: T(r, 4, 12, DIG), luhn, o2=1), 10, 4.5),
+    "code11": (bars(1, lambda r: T(r, 4, 12, DIG + "-"), c11), 10, 4.5),
+    "industrial25": (bars(7, lambda r: T(r, 6, 10, DIG)), 10, 4.),
+    "iata25": (bars(4, lambda r: T(r, 6, 10, DIG)), 10, 4.),
+    "matrix25": (bars(2, lambda r: T(r, 6, 12, DIG)), 10, 4.5),
+    "datalogic25": (bars(6, lambda r: T(r, 6, 12, DIG)), 10, 4.5),
+    "pharmacode": (bars(51, lambda r: str(r.integers(64, 131071))), 10, 6.),
 }
 base_symbol = g.make_symbol
 def make_symbol(rng, size):
@@ -40,7 +59,7 @@ def job(a):
 def plan(rng, kinds):
     J = []; U = rng.uniform
     for k in kinds:
-        q, top = KINDS[k][1:]; s = lambda px, **kw: dict(size=k, px=min(px, top), quiet=float(q), **kw)
+        q, top = KINDS[k][1:]; s = lambda px, **kw: dict(size=k, px=min(px, top), quiet=float(q), **({"rot": float(U(-70, 70))} if k == "pharmacode" else {}), **kw)  # Pharmacode has no direction of its own
         lo = 2.0 if q >= 5 else 2.5                              # linear types from 2 px, matrix types from 2.5 px
         for px in (lo, 2.5, 3, 4, 6, 9):
             for _ in range(2): J.append((k, "size", dict(codes=[s(px) for _ in range(4 if px < 4 else 2)])))

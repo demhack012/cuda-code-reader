@@ -64,12 +64,12 @@ static void score(const Frame& f, const std::vector<Det>& d, Stat& s, std::vecto
     if (missed) for (size_t i = 0; i < hit.size(); ++i) if (!hit[i]) missed->push_back(int(i));
 }
 
-static std::string g_formats = "dm";  // dm, qr, linear or all, for both engines
+static std::string g_formats = "dm";  // dm, qr, linear, all (default types) or every (with the weak types)
 static std::string hex(const std::string& b) { std::string h; char t[3]; for (unsigned char c : b) { snprintf(t, 3, "%02x", c); h += t; } return h; }
 static std::vector<Det> runZxing(const uint8_t* img, int w, int h) {
     using F = ZXing::BarcodeFormat;
     static const auto o = [] {  // defaults: try harder, rotate, invert, downscale
-        ZXing::BarcodeFormats f; const bool all = g_formats == "all"; std::vector<F> v;
+        ZXing::BarcodeFormats f; const bool all = g_formats == "all" || g_formats == "every"; std::vector<F> v;
         if (all || g_formats == "dm") v.push_back(F::DataMatrix);
         if (all || g_formats == "qr") v.push_back(F::QRCode);
         if (all || g_formats == "linear") for (F x : {F::Code128, F::EAN13, F::EAN8, F::UPCE, F::Code39, F::ITF, F::Code93, F::Codabar}) v.push_back(x);

@@ -12,6 +12,8 @@ namespace cuda_code_reader {
 using dm::Format;
 using dm::formatBit;
 using dm::kAllFormats;
+using dm::kDefaultFormats;
+using dm::kWeakFormats;
 using dm::formatName;
 
 struct Detection {
@@ -63,7 +65,7 @@ public:
     // keeps code-free clutter frames under 1 ms (up to about 5 ms with it on).
     void setRecovery(int minCodes);
 
-    // Bits of formatBit(): only these are searched for. Rebuilds the GPU graphs, so not while a frame is in flight.
+    // Bits of formatBit(), kDefaultFormats at first: only these are searched for. Rebuilds the GPU graphs, so not while a frame is in flight.
     void setFormats(unsigned formats);
 
     void submitHost(int slot);    // async upload of hostInput + GPU stages

@@ -46,7 +46,7 @@ constexpr float kRecoveryBorder = .25f;
 constexpr int kFirstBudget = 400;  // check codewords of failed first attempts per frame (about 1 us each)
 
 struct Worker { dm::DecodeScratch scratch; uint8_t mods[dm::kMaxModules], conf[dm::kMaxModules], soft[dm::kQrMaxModules]; };
-struct LinearRead { dm::LinearResult r; float ax, ay, bx, by, dx, dy, len, lo, hi, pad; int votes; };  // a->b along the code, lo..hi across it
+struct LinearRead { dm::LinearResult r; float ax, ay, bx, by, dx, dy, len, lo, hi, pad; int votes, addOnVotes; };  // a->b along the code, lo..hi across it
 
 struct Slot {
     uint8_t* host = nullptr;
@@ -97,7 +97,7 @@ struct PipelineContext::Impl {
         for (int i = 0; i < kMaxQrOut; ++i) s.qr[i].dim = 0;
         for (int i = 0; i < kMaxScans; ++i) s.scan[i].n = 0;
     }
-    unsigned formats = kAllFormats;
+    unsigned formats = kDefaultFormats;
     std::vector<Stage> stages;
     std::vector<LinearRead> reads;
     std::vector<ScanOut> scanCopy; std::vector<uint16_t> edgeCopy;
@@ -193,7 +193,7 @@ void PipelineContext::Impl::run(Slot& s, bool host) {
 
 void PipelineContext::Impl::capture(Slot& s) {
     releaseGraphs(s);
-
+    s.P.minScanEdges = formats & dm::formatBit(dm::Format::Pharmacode) ? 12 : 24;
     for (int k = 0; k < 3; ++k) {
         CU(cudaStreamBeginCapture(s.stream, cudaStreamCaptureModeThreadLocal));
         if (k < 2) run(s, k == 1); else for (const Stage& st : kRecovery) st.run(s.P, s.stream);
@@ -366,22 +366,26 @@ void PipelineContext::Impl::decodeLinearCodes(Slot& s) {
             const float gap = v < t.lo ? t.lo - v : v > t.hi ? v - t.hi : 0; if (gap > std::max(60.f, .3f * t.len)) continue;
             const float tol = .02f * half + 2.f / L; const int n = t.r.last - t.r.first;
             const uint16_t* a = std::lower_bound(E, E + o.n, uint16_t(std::clamp(mid - half - tol, 0.f, 65535.f)));
+            // digits of an add-on may follow; keep reading until two lines agree on them
+            const bool retail = t.r.format == dm::Format::EAN13 || t.r.format == dm::Format::EAN8 || t.r.format == dm::Format::UPCE;
+            if (retail && t.addOnVotes < 2 && ((a > E && a - E >= 14 && a[0] - a[-1] < .3f * (a[n] - a[0])) || (a + n + 14 < E + o.n && a[n + 1] - a[n] < .3f * (a[n] - a[0])))) continue;
             if (a + n >= E + o.n || std::fabs(*a - (mid - half)) > tol || std::fabs(a[n] - (mid + half)) > tol) continue;
             ++t.votes; t.lo = std::min(t.lo, v); t.hi = std::max(t.hi, v); known = true; break;
         }
         if (known) continue;
         for (int k = 0; k < o.n; ++k) e[k] = E[k];
         {
-            const int n = dm::decodeLinear(e, o.n, o.firstDark != 0, formats, r, 4);
+            const int n = dm::decodeLinear(e, o.n, o.firstDark != 0, formats, r, 4, o.dx > .02f * L || (o.dx > -.02f * L && o.dy > 0));
             for (int j = 0; j < n; ++j) {
                 LinearRead q{r[j]}; const float a = e[r[j].first], b = e[r[j].last];
-                q.ax = o.ox + o.dx * a; q.ay = o.oy + o.dy * a; q.bx = o.ox + o.dx * b; q.by = o.oy + o.dy * b; q.len = (b - a) * L; q.dx = o.dx / L; q.dy = o.dy / L; q.pad = o.height * .5f; q.lo = q.hi = 0; q.votes = 1;
+                q.ax = o.ox + o.dx * a; q.ay = o.oy + o.dy * a; q.bx = o.ox + o.dx * b; q.by = o.oy + o.dy * b; q.len = (b - a) * L; q.dx = o.dx / L; q.dy = o.dy / L; q.pad = o.height * .5f; q.lo = q.hi = 0; q.votes = 1; q.addOnVotes = q.r.addOn[0] != 0;
                 bool merged = false;
                 for (LinearRead& t : reads) {  // same text on a parallel line close by: same barcode
                     if (t.r.format != q.r.format || t.r.view() != q.r.view()) continue;
                     const float mx = .5f * (q.ax + q.bx - t.ax - t.bx), my = .5f * (q.ay + q.by - t.ay - t.by), u = mx * t.dx + my * t.dy, v = -mx * t.dy + my * t.dx;
                     const float gap = v < t.lo ? t.lo - v : v > t.hi ? v - t.hi : 0;
                     if (std::fabs(u) > .3f * t.len || gap > std::max(60.f, .3f * t.len)) continue;
+                    if (q.addOnVotes) { if (!t.addOnVotes) std::memcpy(t.r.addOn, q.r.addOn, sizeof t.r.addOn); t.addOnVotes += !std::strcmp(t.r.addOn, q.r.addOn); }
                     if (v < t.lo - 3 || v > t.hi + 3) ++t.votes;
                     t.lo = std::min(t.lo, v); t.hi = std::max(t.hi, v); t.pad = std::max(t.pad, q.pad); merged = true; break;
                 }
@@ -389,18 +393,30 @@ void PipelineContext::Impl::decodeLinearCodes(Slot& s) {
             }
         }
     }
-    std::sort(reads.begin(), reads.end(), [](const LinearRead& a, const LinearRead& b) { return a.votes != b.votes ? a.votes > b.votes : a.len > b.len; });
+    std::sort(reads.begin(), reads.end(), [](const LinearRead& a, const LinearRead& b) { const bool wa = dm::kWeakFormats & dm::formatBit(a.r.format), wb = dm::kWeakFormats & dm::formatBit(b.r.format); if (wa != wb) return wb; return a.votes != b.votes ? a.votes > b.votes : a.len > b.len; });
+    auto enough = [](const LinearRead& t) {
+        return t.votes >= (t.r.format == dm::Format::Pharmacode ? 4 : t.r.format == dm::Format::UPCE || (dm::kWeakFormats & dm::formatBit(t.r.format)) ? 3 : 2) ||
+            // One line is enough only for a clean Code 128: the other checks are too weak on their own.
+            (t.r.format == dm::Format::Code128 && t.r.error < .35f && t.r.len >= 3);
+    };
+    // Glare can wipe out one end of a code; without a check the rest looks complete. A longer read on the same bars wins.
+    auto fragment = [&](const LinearRead& t) {
+        if (!(dm::kWeakFormats & dm::formatBit(t.r.format))) return false;
+        for (const LinearRead& o : reads) if (&o != &t && enough(o) && o.len > 1.05f * t.len && std::fabs(o.dx * t.dx + o.dy * t.dy) > .97f) {
+            const float mx = .5f * (t.ax + t.bx - o.ax - o.bx), my = .5f * (t.ay + t.by - o.ay - o.by), u = mx * o.dx + my * o.dy, v = -mx * o.dy + my * o.dx;
+            if (std::fabs(u) < .5f * o.len && v > o.lo - .5f * o.len && v < o.hi + .5f * o.len) return true;
+        }
+        return false;
+    };
     for (const LinearRead& t : reads) {
-        // One line is enough only for a clean Code 128: the other checks are too weak on their own.
-        if (t.r.format == dm::Format::UPCE && t.votes < 3) continue;
-        if (t.votes < 2 && !(t.r.format == dm::Format::Code128 && t.r.error < .35f && t.r.len >= 3)) continue;
+        if (!enough(t) || fragment(t)) continue;
         Detection d; const float nx = -t.dy, ny = t.dx, lo = t.lo - t.pad, hi = t.hi + t.pad;
         const float q[8] = {t.ax + nx * lo, t.ay + ny * lo, t.bx + nx * lo, t.by + ny * lo, t.bx + nx * hi, t.by + ny * hi, t.ax + nx * hi, t.ay + ny * hi};
         bool again = covered(q);  // or a second piece of a barcode that something lies across
         for (const Detection& o : result->codes) if (o.message.format == t.r.format && o.text() == t.r.view()) { float x, y; o.center(x, y); again |= std::hypot(x - .5f * (t.ax + t.bx), y - .5f * (t.ay + t.by)) < .5f * t.len; }
         if (again) continue;
         std::memcpy(d.quad, q, sizeof q); std::memcpy(d.message.payload, t.r.text, t.r.len);
-        d.message.payloadLen = t.r.len; d.message.format = t.r.format; d.message.isGs1 = t.r.gs1; d.rows = 1; d.cols = 0; d.inverse = t.r.inverse; d.mirrored = false; d.finder = 1;
+        d.message.payloadLen = t.r.len; d.message.format = t.r.format; d.message.isGs1 = t.r.gs1; if (t.addOnVotes >= 2) std::memcpy(d.message.addOn, t.r.addOn, sizeof t.r.addOn); d.rows = 1; d.cols = 0; d.inverse = t.r.inverse; d.mirrored = false; d.finder = 1;
         result->codes.push_back(d);
     }
 }

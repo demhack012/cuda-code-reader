@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <emmintrin.h>
 
@@ -102,6 +103,32 @@ bool code128(const Line& L, int k, LinearResult& r) {
 
 bool checkMod10(const int* d, int n) { int s = 0; for (int i = 0; i < n; ++i) s += d[n - 1 - i] * (i & 1 ? 3 : 1); return s % 10 == 0; }
 
+// Two or five digits after an EAN/UPC symbol that ends before element k, whose modules are `mod` wide.
+void addOn(const Line& L, int k, float mod, float g, char* out) {
+    static const auto LG = [] { char p[20][5]; for (int i = 0; i < 10; ++i) for (int j = 0; j < 4; ++j) { p[i][j] = kEan[i][j]; p[10 + i][j] = kEan[i][3 - j]; } return Columns<4, 20>(p); }();
+    out[0] = 0;
+    if (k + 14 > L.n || L.w[k] < 5 * mod || L.w[k] > 14 * mod) return;
+    ++k;
+    for (int digits : {5, 2}) {
+        const int el = 3 + 6 * digits - 2; if (k + el > L.n) continue;
+        const float m = L.span(k, el) / (4 + 9 * digits - 2);
+        if (!similar(m, mod, .15f) || L.after(k + el) < 4 * mod) continue;
+        const float* w = L.w + k;
+        if (std::fabs(w[0] + w[1] - 2 * m) > .8f * m || std::fabs(w[1] + w[2] - 3 * m) > .8f * m) continue;
+        int d[5], par = 0, at = 3; float e; bool ok = true;
+        for (int i = 0; i < digits && ok; ++i, at += 6) {
+            ok = similar(sum(w + at, 4), 7 * m, .25f) && (i + 1 == digits || std::fabs(w[at + 4] + w[at + 5] - 2 * m) < .8f * m);
+            const int v = ok ? nearest(w + at, false, g, 7, LG, 0, 20, e) : -1;
+            ok = v >= 0; if (ok) { d[i] = v % 10; par = par << 1 | (v >= 10); }
+        }
+        if (!ok) continue;
+        static const uint8_t k5[10] = {0x18, 0x14, 0x12, 0x11, 0x0C, 0x06, 0x03, 0x0A, 0x09, 0x05};
+        if (digits == 2 ? par != (10 * d[0] + d[1]) % 4 : par != k5[(3 * (d[0] + d[2] + d[4]) + 9 * (d[1] + d[3])) % 10]) continue;
+        for (int i = 0; i < digits; ++i) out[i] = char('0' + d[i]);
+        out[digits] = 0; return;
+    }
+}
+
 bool ean(const Line& L, int k, unsigned formats, LinearResult& r) {
     const float* w = L.w + k;
     auto guard = [&](const float* g, int n, float mod) { for (int i = 0; i + 1 < n; ++i) if (std::fabs(g[i] + g[i + 1] - 2 * mod) > .8f * mod) return false; return true; };
@@ -151,6 +178,7 @@ bool ean(const Line& L, int k, unsigned formats, LinearResult& r) {
             }
         }
         r.format = q.f; r.gs1 = false; r.first = k; r.last = k + q.elements; r.error = worst;
+        addOn(L, k + q.elements, mod, g, r.addOn);
         return true;
     }
     return false;
@@ -295,11 +323,132 @@ bool itf(const Line& L, int k, LinearResult& r) {
     return true;
 }
 
+// Threshold decoding for the types below: widths are only narrow or wide, compared with known elements of the start.
+struct TwoWidth { float bar, space, module; };  // limits between narrow and wide
+
+int digit25(int m) { for (int i = 0; i < 10; ++i) if (kItf[i] == m) return i; return -1; }
+
+bool code11(const Line& L, int k, LinearResult& r) {
+    const float* w = L.w + k;  // start 112211
+    if (k + 6 + 6 * 2 + 5 > L.n) return false;
+    const float nb = .5f * (w[0] + w[4]), ns = .5f * (w[1] + w[5]), n0 = .5f * (nb + ns);
+    if (L.before(k) < 5 * n0 || w[2] < 1.4f * nb || w[3] < 1.4f * ns || w[2] > 5 * n0 || w[3] > 5 * n0 || !similar(w[0], w[4], .35f) || !similar(nb, ns, .5f)) return false;
+    const float tb = .5f * (nb + w[2]), ts = .5f * (ns + w[3]);
+    static const uint8_t kPat[12] = {0x01, 0x11, 0x09, 0x18, 0x05, 0x14, 0x0C, 0x03, 0x12, 0x10, 0x04, 0x06};
+    int d[LinearResult::kMaxText], n = 0, at = k + 6;
+    for (;; at += 6) {
+        if (at + 5 > L.n || n >= LinearResult::kMaxText) return false;
+        int m = 0; for (int i = 0; i < 5; ++i) { const float v = L.w[at + i]; if (v > 1.8f * (i & 1 ? w[3] : w[2])) return false; m = m << 1 | (v > (i & 1 ? ts : tb)); }
+        if (m == 0x06 && L.after(at + 5) > 5 * n0) break;  // stop 11221
+        if (at + 5 >= L.n || L.w[at + 5] > ts) return false;
+        int c = -1; for (int i = 0; i < 11; ++i) if (kPat[i] == m) c = i;
+        if (c < 0) return false;
+        d[n++] = c;
+    }
+    auto check = [&](int m, int wrap) { int s = 0; for (int i = 0; i < m; ++i) s += d[i] * ((m - 1 - i) % wrap + 1); return s % 11 == d[m]; };
+    if (n < 4 || !((check(n - 2, 10) && check(n - 1, 9)) || check(n - 1, 10))) return false;
+    r.len = n; for (int i = 0; i < n; ++i) r.text[i] = d[i] == 10 ? '-' : char('0' + d[i]);
+    r.format = Format::Code11; r.first = k; r.last = at + 5; r.error = 0; r.gs1 = false;
+    return true;
+}
+
+bool msi(const Line& L, int k, LinearResult& r) {
+    const float* w = L.w + k;  // start 21, every bit 12 or 21, stop 121
+    if (k + 2 + 8 * 4 + 3 > L.n) return false;
+    const float pitch = w[0] + w[1], mod = pitch / 3;
+    if (L.before(k) < 5 * mod || w[0] < 1.2f * w[1]) return false;
+    int n = 0, at = k + 2, v = 0, bits = 0, d[LinearResult::kMaxText];
+    for (;; at += 2) {
+        if (at + 3 > L.n) return false;
+        const float b = L.w[at], s = L.w[at + 1];
+        if (L.after(at + 3) > 5 * mod && bits % 4 == 0 && bits >= 16 && s > 1.2f * b && similar(b + s, pitch, .2f) && L.w[at + 2] < .6f * pitch) break;
+        if (!similar(b + s, pitch, .2f) || std::fabs(b - s) < .1f * pitch || n >= LinearResult::kMaxText) return false;
+        v = v << 1 | (b > s);
+        if (++bits % 4 == 0) { if (v > 9) return false; d[n++] = v; v = 0; }
+    }
+    int s = 0; for (int i = 0; i < n; ++i) { const int q = d[n - 1 - i] * (i & 1 ? 2 : 1); s += q > 9 ? q - 9 : q; }
+    if (s % 10) return false;
+    r.len = n; for (int i = 0; i < n; ++i) r.text[i] = char('0' + d[i]);
+    r.format = Format::MSI; r.first = k; r.last = at + 3; r.error = 0; r.gs1 = false;
+    return true;
+}
+
+// Non-interleaved 2 of 5. Industrial and IATA carry the digits in the bars only, Matrix and Data Logic in bars and spaces.
+bool code25(const Line& L, int k, bool matrix, LinearResult& r) {
+    const float* w = L.w + k; const float s1 = w[1];
+    if (k + 25 > L.n) return false;
+    for (int longStart = 1; longStart >= 0; --longStart) {
+        const int st = longStart ? 6 : 4, el = matrix ? 6 : 10;  // starts: 311111 / 313111 (long), 1111 (short)
+        const int from = longStart ? (matrix ? 2 : 4) : 0;       // from here on the start is narrow only
+        float nb = 0, ns = 0; int cb = 0, cs = 0;
+        for (int i = from; i < st; ++i) (i & 1 ? (ns += w[i], ++cs) : (nb += w[i], ++cb));
+        nb /= cb; ns /= cs; const float n0 = .5f * (nb + ns);
+        if (L.before(k) < 5 * n0 || !similar(nb, ns, .6f) || !similar(s1, ns, .4f)) continue;
+        if (longStart && (w[0] < 1.7f * nb || w[0] > 6 * n0 || (!matrix && !similar(w[0], w[2], .3f)))) continue;
+        if (!longStart && !similar(w[0], w[2], .35f)) continue;
+        r.len = 0; int at = k + st; bool end = false;
+        for (;; at += el) {
+            const float* e = L.w + at;
+            const int stop = longStart ? 5 : 3;                  // 41111 / 31113 / 311
+            if (at + stop <= L.n && r.len >= 6 && L.after(at + stop) > 5 * n0 && e[0] > 1.7f * nb && e[1] < 1.7f * ns && e[2] < 1.7f * nb &&
+                (stop == 3 || (e[3] < 1.7f * ns && (matrix ? e[4] < 1.7f * nb : e[4] > 1.7f * nb)))) { end = true; r.last = at + stop; break; }
+            if (at + el > L.n || r.len >= LinearResult::kMaxText) break;
+            int m = 0; bool ok = true;
+            for (int i = 0; i < 5; ++i) {
+                const float v = e[matrix ? i : 2 * i], q = matrix && (i & 1) ? ns : nb, hi = q + 2 * n0;  // wide = three narrow
+                ok &= v < q + 3.2f * n0 && v > .4f * q; m = m << 1 | (v > .5f * (q + hi));
+            }
+            for (int i = 1; i < el; i += 2) if (!matrix || i == 5) ok &= e[i] < 1.7f * ns;
+            const int d = ok ? digit25(m) : -1;
+            if (d < 0) break;
+            r.text[r.len++] = char('0' + d);
+        }
+        if (!end) continue;
+        r.format = matrix ? Format::Matrix25 : Format::Industrial25; r.first = k; r.error = 0; r.gs1 = false;
+        return true;
+    }
+    return false;
+}
+
+// Bars of 1 or 3 modules with spaces of 2, between two quiet zones. There is no start, stop or check, so any even
+// stripes would pass: at least 6 bars (values from 64) and both widths are required.
+bool pharmacode(const Line& L, int k, LinearResult& r) {
+    if (k + 11 > L.n) return false;
+    const float S = L.w[k + 1]; if (L.before(k) < 2.4f * S) return false;
+    int bars = 0, value = 0; float lo[2] = {1e9f, 1e9f}, hi[2] = {}, smin = S, smax = S;
+    for (int at = k;; at += 2) {
+        const float b = L.w[at]; const int wide = b > .97f * S;
+        if (b > 2.2f * S || b < .2f * S || ++bars > 16) return false;
+        lo[wide] = std::min(lo[wide], b); hi[wide] = std::max(hi[wide], b); value = 2 * value + 1 + wide;
+        r.last = at + 1;
+        if (at + 1 >= L.n || L.w[at + 1] > 2.4f * S) break;
+        smin = std::min(smin, L.w[at + 1]); smax = std::max(smax, L.w[at + 1]);
+        if (at + 2 >= L.n) return false;
+    }
+    // The three widths must fit together: narrow + wide = 2 spaces, apart from print gain that shifts both the same way.
+    if (bars < 6 || hi[0] == 0 || hi[1] == 0 || value > 131070 || smax > 1.25f * smin || hi[0] > 1.5f * lo[0] || hi[1] > 1.25f * lo[1]) return false;
+    const float n = .5f * (lo[0] + hi[0]), w = .5f * (lo[1] + hi[1]);
+    if (!similar(w - n, S + (n + w - 2 * S) / 4, .25f)) return false;
+    r.len = snprintf(r.text, sizeof r.text, "%d", value);
+    r.format = Format::Pharmacode; r.first = k; r.error = 0; r.gs1 = false;
+    return true;
+}
+
 }  // namespace
 
-int decodeLinear(const float* edges, int n, bool firstDark, unsigned formats, LinearResult* out, int maxOut) {
+int decodeLinear(const float* edges, int n, bool firstDark, unsigned formats, LinearResult* out, int maxOut, bool upright) {
     int found = 0; n = std::min(n, kMaxEdges);
-    if (n < 26) return 0;
+    if ((formats & formatBit(Format::Pharmacode)) && n >= 12) {  // short, so it has its own search
+        static thread_local Line P; P.n = n - 1;
+        for (int i = 0; i < n - 1; ++i) P.w[i] = upright ? edges[i + 1] - edges[i] : edges[n - 1 - i] - edges[n - 2 - i];
+        for (int k = 0; k + 11 < n && found < maxOut; ++k) if (pharmacode(P, k, out[found])) {
+            LinearResult& r = out[found++]; const int next = r.last;
+            r.inverse = ((upright ? k : n - 2 - k) & 1) == int(firstDark);
+            if (!upright) { const int a = r.first; r.first = n - 1 - r.last; r.last = n - 1 - a; }
+            k = next;
+        }
+    }
+    if (n < 26) return found;
     const unsigned retail = formatBit(Format::EAN13) | formatBit(Format::EAN8) | formatBit(Format::UPCE);
     // Every code starts after a quiet zone wider than any of its own elements, and has at least 25 of them. Most lines
     // over text or other clutter have no such place, so this is checked before anything else, for all places at once.
@@ -331,10 +480,12 @@ int decodeLinear(const float* edges, int n, bool firstDark, unsigned formats, Li
         for (int q = 0; q < ns[dir] && found < maxOut; ++q) {
             const int k = start[dir][dir && q ? ns[1] - q : q];  // ascending in reading direction
             if (k < next || k + 25 > m) continue;
-            LinearResult& r = out[found];
+            LinearResult& r = out[found]; r.addOn[0] = 0;
             if (((formats & formatBit(Format::Code128)) && code128(L, k, r)) || ((formats & retail) && ean(L, k, formats, r)) ||
                 ((formats & formatBit(Format::Code39)) && code39(L, k, r)) || ((formats & formatBit(Format::ITF)) && itf(L, k, r)) ||
-                ((formats & formatBit(Format::Code93)) && code93(L, k, r)) || ((formats & formatBit(Format::Codabar)) && codabar(L, k, r))) {
+                ((formats & formatBit(Format::Code93)) && code93(L, k, r)) || ((formats & formatBit(Format::Codabar)) && codabar(L, k, r)) ||
+                ((formats & kWeakFormats) && (((formats & formatBit(Format::MSI)) && msi(L, k, r)) || ((formats & formatBit(Format::Code11)) && code11(L, k, r)) ||
+                 ((formats & formatBit(Format::Industrial25)) && code25(L, k, false, r)) || ((formats & formatBit(Format::Matrix25)) && code25(L, k, true, r))))) {
                 r.inverse = ((k & 1) == 0) != d0;
                 next = r.last;
                 if (dir) { const int a = r.first; r.first = n - 1 - r.last; r.last = n - 1 - a; }

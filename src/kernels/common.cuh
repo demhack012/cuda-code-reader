@@ -65,6 +65,7 @@ struct Params {
     int cx[kLevels], cy[kLevels], cell0[kLevels + 1];   // 8x8 cell grid
     int ex[kLevels], ey[kLevels], end0[kLevels + 1];    // segment-end buckets
     const uint8_t* img; int pitch;                      // pitch-linear input image
+    int minScanEdges;                                   // scan lines with fewer edges are dropped
     const uint8_t* hostImg;                             // device address of the pinned staging image
     float4* cellJ;                                      // structure tensor per cell
     Counters* cnt;

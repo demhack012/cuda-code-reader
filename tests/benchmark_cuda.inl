@@ -8,7 +8,7 @@ static PipelineContext& ctxFor(int w, int h) {
     auto& p = m[{w, h}];
     if (!p) { p = std::make_unique<PipelineContext>(w, h, 2); if (std::getenv("DM_RECOVER")) p->setRecovery(std::atoi(std::getenv("DM_RECOVER")));
         const unsigned D = cuda_code_reader::formatBit(cuda_code_reader::Format::DataMatrix), Q = cuda_code_reader::formatBit(cuda_code_reader::Format::QRCode);
-        p->setFormats(g_formats == "dm" ? D : g_formats == "qr" ? Q : g_formats == "linear" ? dm::kLinearFormats : cuda_code_reader::kAllFormats); }  // see setRecovery
+        p->setFormats(g_formats == "dm" ? D : g_formats == "qr" ? Q : g_formats == "linear" ? dm::kLinearFormats & dm::kDefaultFormats : g_formats == "every" ? dm::kAllFormats : dm::kDefaultFormats); }  // see setRecovery
     return *p;
 }
 static void stage(PipelineContext& c, int slot, const uint8_t* img, int w, int h) {
@@ -24,7 +24,7 @@ static std::vector<Det> runCuda(const uint8_t* img, int w, int h, double& us) {
     us = usSince(t);
     g_stats = r.stats;
     std::vector<Det> v;
-    for (auto& d : r.codes) { Det o{std::string(d.text()), d.message.isGs1, 0, 0, d.rows, d.cols}; d.center(o.x, o.y); v.push_back(o); }
+    for (auto& d : r.codes) { Det o{std::string(d.text()) + (d.message.addOn[0] ? " " : "") + d.message.addOn, d.message.isGs1, 0, 0, d.rows, d.cols}; d.center(o.x, o.y); v.push_back(o); }
     return v;
 }
 

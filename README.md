@@ -6,7 +6,10 @@ Written in CUDA and C++20 for 2.4 MP images (2048x1200 and 1936x1216). A frame w
 about 0.5 ms on a laptop RTX 2050 with every type switched on, including the transfer to the GPU.
 
 - **DataMatrix** (all 30 ECC 200 sizes) and **QR** (versions 1-40, all correction levels), both with GS1.
-- **Linear:** Code 128, GS1-128, EAN-13, EAN-8, UPC-A, UPC-E, Code 39, ITF, Code 93 and Codabar.
+- **Linear:** Code 128, GS1-128, EAN-13, EAN-8, UPC-A, UPC-E, Code 39, ITF, Code 93 and Codabar. EAN and UPC add-ons
+  (2 or 5 digits) are in `message.addOn`.
+- **Off by default**, because other patterns can pass for them: MSI, Code 11, 2 of 5 (Industrial, IATA, Matrix, Data
+  Logic) and Pharmacode. Add `kWeakFormats` to `setFormats` to read them.
 - Any rotation, dark on light or light on dark, mirrored matrix codes, many codes per frame.
 - Types you do not need can be switched off to save time.
 - Input is only the image, its size and its pitch. No regions, sizes or code counts are needed.
@@ -76,8 +79,10 @@ sample. The photos are not in the repository, and their payloads are removed fro
   `setRecovery(0)` stays below 1 ms.
 - **QR and linear codes were only tested on synthetic images**, not on real photos yet.
 - EAN, UPC, Code 39 and ITF have weak or no checks of their own, so they need two scan lines that agree (UPC-E: three).
-  Scan lines are about 14 px apart, so very low bars can be missed (not measured). EAN add-ons, DataBar, Micro QR, Aztec and
+  Scan lines are about 14 px apart, so very low bars can be missed (not measured). DataBar, Micro QR, Aztec and
   PDF417 are not read.
+- A Pharmacode needs at least 6 bars of both widths. It looks the same from both ends, so it is read from left to right
+  in the image; a code that is upside down gives another number. Check digits of MSI and Code 11 stay in the text.
 - UPC-A and UPC-E are returned as 13 digits, as zxing-cpp does.
 - **An idle GPU is slower.** With 20 ms or more between frames it lowers its clocks and a frame takes 3-5 ms.
 - Images above 8000 px are not supported, and modules larger than about 40 px are read unreliably. Scale such
@@ -124,7 +129,7 @@ void read(const uint8_t* image, int width, int height, int pitch) {
 }
 ```
 
-- `setFormats` limits the search to the types you need. Without it, all types are searched for. `code.format()` tells
+- `setFormats` limits the search to the types you need. Without it, `kDefaultFormats` are searched for. `code.format()` tells
   which type was read.
 - `process` copies the image first. To avoid the copy, write into `hostInput(slot)` (or `deviceInput(slot)` on the
   GPU), then call `submitHost(slot)` (or `submitDevice(slot)`) and `wait(slot)`.

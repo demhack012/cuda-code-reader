@@ -102,7 +102,7 @@ __global__ void kScans(Params P) {
     __syncthreads();
     if (t == 0) {
         int n = 0; for (int k = 0; k < kSamples / 32; ++k) { pre[k] = uint16_t(n); n += __popc(bits[k]); }
-        sN = n; sOff = n >= 24 && n <= kMaxScanEdges ? atomicAdd(&P.cnt->edges, n) : kEdgePool;
+        sN = n; sOff = n >= P.minScanEdges && n <= kMaxScanEdges ? atomicAdd(&P.cnt->edges, n) : kEdgePool;
         if (sOff + n > kEdgePool) sN = 0;
     }
     __syncthreads();

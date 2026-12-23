@@ -90,20 +90,34 @@ static void testLinear() {
         std::vector<float> e; const float gain = (it % 5 - 2) * .1f, m = 3.f;  // print gain up to +-0.2 module, slight edge noise
         for (int x = 0; x <= s.cols; ++x) { const int a = x ? s.m[x - 1] : 0, b = x < s.cols ? s.m[x] : 0; if (a != b) e.push_back((x + (b ? -gain : gain) / 2 + std::normal_distribution<float>(0, .03f)(rng)) * m); }
         bool fd = true; if (it & 32) { std::vector<float> r; for (size_t i = e.size(); i--;) r.push_back(1000 - e[i]); e = r; }
-        LinearResult r[4]; const int n = decodeLinear(e.data(), int(e.size()), fd, ~0u, r, 4);
+        LinearResult r[4]; const int n = decodeLinear(e.data(), int(e.size()), fd, kDefaultFormats, r, 4);
         const bool ok = n == 1 && r[0].view() == s.bytes && r[0].format == k[c].g && r[0].first == 0 && r[0].last == int(e.size()) - 1 && r[0].gs1 == (c == 1);
         CHECK(ok, "kind %d '%s' -> n=%d '%.*s'", c, s.bytes.c_str(), n, n ? r[0].len : 0, r[0].text); per[c] += ok;
     }
     int fp = 0, total = 200000; std::gamma_distribution<float> G(2.f, 1.f);
-    for (int it = 0; it < total; ++it) { float e[200], x = 0; for (float& v : e) v = x += 1 + G(rng) + (rnd(0, 40) == 0 ? 20 : 0); LinearResult r[4]; fp += decodeLinear(e, 200, true, ~0u, r, 4) > 0; }
+    for (int it = 0; it < total; ++it) { float e[200], x = 0; for (float& v : e) v = x += 1 + G(rng) + (rnd(0, 40) == 0 ? 20 : 0); LinearResult r[4]; fp += decodeLinear(e, 200, true, kDefaultFormats, r, 4) > 0; }
     printf("  linear per kind:"); for (int p : per) printf(" %d", p); printf(" of 3000 (writer refused %d UPC-E); %d of %d random lines decode to something\n", skipped, fp, total);
 }
 // Linear types that only Zint can draw: every row must give exactly the text, in both directions, with print gain.
-struct ZKind { const char* name; int sym; Format f; std::string (*text)(); std::string (*want)(const std::string&); int o2; };
+struct ZKind { const char* name; int sym; Format f; std::string (*text)(); std::string (*want)(const std::string&); int o2; bool oneWay = false; };
 static std::string same(const std::string& s) { return s; }
+static std::string luhn(const std::string& s) { int t = 0; for (size_t i = 0; i < s.size(); ++i) { int q = (s[s.size() - 1 - i] - '0') * (i & 1 ? 1 : 2); t += q > 9 ? q - 9 : q; } return s + char('0' + (10 - t % 10) % 10); }
+static std::string c11(const std::string& s, int checks) {
+    std::string r = s;
+    for (int c = 0; c < checks; ++c) { int t = 0, m = int(r.size()); for (int i = 0; i < m; ++i) t += (r[i] == '-' ? 10 : r[i] - '0') * ((m - 1 - i) % (c ? 9 : 10) + 1); r += "0123456789-"[t % 11]; }
+    return r;
+}
 static const ZKind kZint[] = {
     {"Code 93", 25, Format::Code93, [] { return text(rnd(1, 20), rnd(0, 1) ? UP + "-. $/+%" : ANY + "!#(),;<>@[]_{}~"); }, same, 0},
     {"Codabar", 18, Format::Codabar, [] { return text(1, "ABCD") + text(rnd(3, 18), DIG + "-$:/.+") + text(1, "ABCD"); }, same, 0},
+    {"MSI", 47, Format::MSI, [] { return text(rnd(3, 16), DIG); }, luhn, 1},
+    {"Code 11", 1, Format::Code11, [] { return text(rnd(3, 16), DIG + "-"); }, [](const std::string& s) { return c11(s, 2); }, 0},
+    {"Code 11, one check", 1, Format::Code11, [] { return text(rnd(3, 16), DIG + "-"); }, [](const std::string& s) { return c11(s, 1); }, 1},
+    {"2 of 5 Industrial", 7, Format::Industrial25, [] { return text(rnd(6, 16), DIG); }, same, 0},
+    {"2 of 5 IATA", 4, Format::Industrial25, [] { return text(rnd(6, 16), DIG); }, same, 0},
+    {"2 of 5 Matrix", 2, Format::Matrix25, [] { return text(rnd(6, 16), DIG); }, same, 0},
+    {"2 of 5 Data Logic", 6, Format::Matrix25, [] { return text(rnd(6, 16), DIG); }, same, 0},
+    {"Pharmacode", 51, Format::Pharmacode, [] { for (;;) { const int v = rnd(64, 131069); if ((v + 1) & v && (v + 2) & (v + 1)) return std::to_string(v); } }, same, 0, true},
 };
 static void testZintLinear() {
     for (const ZKind& k : kZint) {
@@ -112,13 +126,21 @@ static void testZintLinear() {
             const std::string t = k.text(); Zint z;
             if (!zint(k.sym, t, z, 0, -1, k.o2)) { CHECK(false, "%s writer '%s': %s", k.name, t.c_str(), z.err); continue; }
             auto e = edgesOf(z.m.data(), z.cols, (it % 5 - 2) * .1f, .03f);
-            if (it & 32) { std::vector<float> r; for (size_t i = e.size(); i--;) r.push_back(5000 - e[i]); e = r; }
-            LinearResult r[4]; const int c = decodeLinear(e.data(), int(e.size()), true, ~0u, r, 4);
+            if ((it & 32) && !k.oneWay) { std::vector<float> r; for (size_t i = e.size(); i--;) r.push_back(5000 - e[i]); e = r; }
+            LinearResult r[4]; const int c = decodeLinear(e.data(), int(e.size()), true, kDefaultFormats | formatBit(k.f), r, 4);
             const bool good = c == 1 && r[0].view() == k.want(t) && r[0].format == k.f && r[0].first == 0 && r[0].last == int(e.size()) - 1;
             CHECK(good, "%s '%s' -> n=%d '%.*s'", k.name, t.c_str(), c, c ? r[0].len : 0, r[0].text); ok += good;
         }
         printf("  %-20s %d of %d\n", k.name, ok, n);
     }
+    int ok = 0, refused = 0;  // EAN/UPC with an add-on
+    for (int it = 0; it < 3000; ++it) {
+        const int kind = it % 3; const std::string a = text(it & 1 ? 5 : 2, DIG); Zint z;
+        if (!zint(kind == 0 ? 15 : kind == 1 ? 34 : 37, text(kind == 0 ? 12 : kind == 1 ? 11 : 6, DIG) + "+" + a, z, 0, -1, 0)) { ++refused; continue; }  // UPC-E has inputs that are not allowed
+        const auto e = edgesOf(z.m.data(), z.cols, (it % 5 - 2) * .08f, .03f); LinearResult r[4]; const int c = decodeLinear(e.data(), int(e.size()), true, kDefaultFormats, r, 4);
+        const bool good = c == 1 && r[0].addOn == a; CHECK(good, "add-on %s -> n=%d '%s'", a.c_str(), c, c ? r[0].addOn : ""); ok += good;
+    }
+    printf("  EAN/UPC add-on       %d of 3000 (writer refused %d)\n", ok, refused);
 }
 int main() {
     testRs();     printf("qr rs: %d checks, %d failures\n", g_checks, g_fail);
