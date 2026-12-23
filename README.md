@@ -1,4 +1,4 @@
-# CUDA DataMatrix, QR and barcode decoder
+# CUDA code reader
 
 Finds and decodes GS1 DataMatrix (ISO/IEC 16022 ECC 200), QR and linear barcodes in 8-bit gray camera frames on an
 NVIDIA GPU, all types in one pass.
