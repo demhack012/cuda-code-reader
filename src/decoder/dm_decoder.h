@@ -8,8 +8,11 @@
 
 namespace dm {
 
+enum class Format : uint8_t { DataMatrix, QRCode, Code128, EAN13, EAN8, UPCE, Code39, ITF };  // EAN13 includes UPC-A
+
 struct DecodeResult {
-    static constexpr int kMaxPayload = 3200;
+    static constexpr int kMaxPayload = 7120;  // the largest QR code holds 7089 digits
+    Format format = Format::DataMatrix;
     char payload[kMaxPayload];
     int payloadLen = 0;
     int sizeIdx = -1;
@@ -23,7 +26,17 @@ struct DecodeResult {
     int minSpare = 0;          // min over blocks of nEcc - 2*errors - erasures
     float evidenceBits = 0;    // -log2 of the chance that random modules decode with this much repair
     std::string_view text() const { return {payload, size_t(payloadLen)}; }
-    const char* aim() const { return isGs1 ? "]d2" : "]d1"; }
+    const char* aim() const {
+        switch (format) {
+            case Format::QRCode: return isGs1 ? "]Q3" : "]Q1";
+            case Format::Code128: return isGs1 ? "]C1" : "]C0";
+            case Format::EAN13: case Format::UPCE: return "]E0";
+            case Format::EAN8: return "]E4";
+            case Format::Code39: return "]A0";
+            case Format::ITF: return "]I0";
+            default: return isGs1 ? "]d2" : "]d1";
+        }
+    }
 };
 
 struct DecodeScratch {

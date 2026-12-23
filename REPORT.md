@@ -209,7 +209,40 @@ nothing was read. `setRecovery(0)` turns it off, which the code-free clutter lat
 - The final corpus was used several times to check this pass, so it is no longer untouched.
 - The six photos show three different codes, only one of them smeared. More real samples are needed.
 
-## 8. Reproduce
+## 8. Addendum: QR codes and linear barcodes
+
+Sections 1 to 7 describe the DataMatrix search on its own. QR and linear codes were added later as two further branches
+of the same GPU graph. All types are on by default; `setFormats` selects them. The DataMatrix results did not change:
+99.83 % geometric, 98.24-98.40 % stress, 0 false positives, and its latency gates pass with recovery off.
+
+**Accuracy** (`results/multi_accuracy.txt`). `data/mfinal`, seed 31337, was generated after the last change to the
+detector. Tuning used `data/mdev`, seed 11. An earlier set with seed 9090 gave 100 / 100 / 100 / 98.52 %.
+
+| Suite | Codes | CUDA | FP | zxing-cpp | FP |
+|---|---|---|---|---|---|
+| QR | 265 | 100 % | 0 | 100 % | 0 |
+| Linear | 335 | 100 % | 0 | 51.94 % | 19 |
+| Mixed | 146 | 100 % | 0 | 80.82 % | 1 |
+| Stress | 340 | 98.82 % | 0 | 61.47 % | 13 |
+| Negative | 0 | n/a | 0 | n/a | 0 |
+
+zxing-cpp scans linear codes only along image rows and columns, and most codes here are rotated freely.
+
+The 231 zero-code frames of the three DataMatrix corpora contain QR and linear codes as clutter. All 920 reads on them
+match what was drawn (`tests/verify_other_codes.py`). A first version had one wrong UPC-E read among 939; UPC-E now needs
+wider quiet zones, a closer match and three agreeing scan lines.
+
+**Latency**, all types on, host input, three runs (`results/multi_latency_*.txt`), P95: 0.60-0.80 ms with 1-10 codes,
+0.76-0.85 ms with 20 codes, both below the 1 ms gate. A fourth run, with recovery off, had 1.42 ms on 20 codes; recovery
+plays no part there, so this is interference from other programs. **Zero-code clutter fails the gate**: P95 2.20-3.15 ms
+with recovery, 1.48-1.81 ms without.
+
+What keeps the added time small: the three branches run at the same time, since each mostly waits for texture fetches,
+and the CPU decodes linear and QR codes while the DataMatrix branch is still running.
+
+**Not tested:** real photos of QR and linear codes.
+
+## 9. Reproduce
 
 Requires VS 2022 Build Tools, CUDA 12.8 and Python 3. Run in the project folder.
 
@@ -229,6 +262,9 @@ python -m venv .venv
 .\build\test_unit_decoder.exe
 ```
 ```powershell
+.\build\test_unit_codes.exe
+```
+```powershell
 .\build\test_pyramid.exe
 ```
 ```powershell
@@ -246,6 +282,24 @@ $env:DM_RECOVER = "0"
 ```
 ```powershell
 .\build\pacing.exe data\final\frames\0184_multi_10.gray 2048 1200
+```
+
+QR and linear codes:
+
+```powershell
+.venv\Scripts\python tests\generate_multi_dataset.py --out data\mfinal --seed 31337
+```
+```powershell
+.\build\benchmark_24mp.exe --data data\mfinal --engine both --formats all --accuracy
+```
+```powershell
+.\build\benchmark_24mp.exe --data data\mfinal --engine cuda --formats all --latency --iters 400
+```
+```powershell
+.\build\benchmark_24mp.exe --data data\final --engine cuda --formats all --accuracy --only neg --dump data\final\other.txt
+```
+```powershell
+.venv\Scripts\python tests\verify_other_codes.py data\final:4242
 ```
 
 Run latency tests with nothing else using the machine. Seeds 1 and 777 recreate the other two corpora;

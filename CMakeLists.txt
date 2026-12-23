@@ -35,14 +35,15 @@ FetchContent_MakeAvailable(zxing)
 
 # --- host decoder ---
 add_library(dm_decoder STATIC
-  src/decoder/rs_ecc200.cpp src/decoder/dm_decoder.cpp src/decoder/gs1_parser.cpp)
+  src/decoder/rs_ecc200.cpp src/decoder/dm_decoder.cpp src/decoder/gs1_parser.cpp
+  src/decoder/linear_decoder.cpp src/decoder/qr_decoder.cpp)
 target_include_directories(dm_decoder PUBLIC src/decoder include)
 
 # --- CUDA pipeline ---
 if(EXISTS ${CMAKE_SOURCE_DIR}/src/pipeline.cu)
   add_library(cuda_gs1_dm STATIC
     src/pipeline.cu src/kernels/stage1_saliency.cu src/kernels/stage2_finder.cu
-    src/kernels/stage3_sampler.cu)
+    src/kernels/stage3_sampler.cu src/kernels/stage4_linear.cu src/kernels/stage5_qr.cu)
   target_include_directories(cuda_gs1_dm PUBLIC include PRIVATE src src/kernels)
   target_compile_options(cuda_gs1_dm PRIVATE
     $<$<COMPILE_LANGUAGE:CUDA>:-O3 --expt-relaxed-constexpr --use_fast_math -lineinfo>)
@@ -53,6 +54,9 @@ enable_testing()
 add_executable(test_unit_decoder tests/test_unit_decoder.cpp)
 target_link_libraries(test_unit_decoder PRIVATE dm_decoder ZXing::ZXing)
 add_test(NAME unit_decoder COMMAND test_unit_decoder)
+add_executable(test_unit_codes tests/test_unit_codes.cpp)
+target_link_libraries(test_unit_codes PRIVATE dm_decoder ZXing::ZXing)
+add_test(NAME unit_codes COMMAND test_unit_codes)
 
 if(EXISTS ${CMAKE_SOURCE_DIR}/tests/benchmark_24mp.cpp)
   add_executable(benchmark_24mp tests/benchmark_24mp.cpp)
@@ -73,6 +77,8 @@ if(TARGET cuda_gs1_dm)
   target_link_libraries(pacing PRIVATE cuda_gs1_dm)
   add_executable(bench_images tests/bench_images.cpp)
   target_link_libraries(bench_images PRIVATE cuda_gs1_dm ZXing::ZXing)
+  add_executable(diagnose_qr tests/diagnose_qr.cpp)
+  target_link_libraries(diagnose_qr PRIVATE cuda_gs1_dm)
   add_executable(diagnose tests/diagnose.cpp)
   target_link_libraries(diagnose PRIVATE cuda_gs1_dm)
 endif()

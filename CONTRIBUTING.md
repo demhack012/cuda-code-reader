@@ -13,7 +13,7 @@ Real product codes can contain serial numbers. Share only images you are allowed
 ## Change the code
 
 1. Create a branch and keep each change to one topic.
-2. Build, then run both tests. They must report 0 failures.
+2. Build, then run all three tests. They must report 0 failures.
 
    ```powershell
    .\build.bat
@@ -22,9 +22,12 @@ Real product codes can contain serial numbers. Share only images you are allowed
    .\build\test_unit_decoder.exe
    ```
    ```powershell
+   .\build\test_unit_codes.exe
+   ```
+   ```powershell
    .\build\test_pyramid.exe
    ```
-3. If the change can affect reads or speed, run the benchmarks before and after it. Section 8 of
+3. If the change can affect reads or speed, run the benchmarks before and after it. Section 9 of
    [REPORT.md](REPORT.md) shows how to create the test images (about 900 MB per set).
 
    ```powershell
@@ -33,6 +36,7 @@ Real product codes can contain serial numbers. Share only images you are allowed
    ```powershell
    .\build\benchmark_24mp.exe --data data\dev --engine cuda --latency --iters 1000
    ```
+   For QR and linear codes, create `data\mdev` as in section 9 of the report and add `--formats all`.
 4. Open a pull request with both results and the GPU used.
 
 ## Rules the project depends on

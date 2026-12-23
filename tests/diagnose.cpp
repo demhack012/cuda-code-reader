@@ -24,7 +24,7 @@ int main(int argc, char** argv) {
     for (auto& r : fs) {
         if (!only.empty() && r.cat.find(only) == std::string::npos) continue;
         std::vector<char> im(size_t(r.w) * r.h); std::ifstream(dir + "/frames/" + r.file, std::ios::binary).read(im.data(), im.size());
-        auto& c = ctx[{r.w, r.h}]; if (!c) { c = std::make_unique<PipelineContext>(r.w, r.h, 1); if (std::getenv("DM_RECOVER")) c->setRecovery(std::atoi(std::getenv("DM_RECOVER"))); }
+        auto& c = ctx[{r.w, r.h}]; if (!c) { c = std::make_unique<PipelineContext>(r.w, r.h, 1); c->setFormats(formatBit(Format::DataMatrix)); if (std::getenv("DM_RECOVER")) c->setRecovery(std::atoi(std::getenv("DM_RECOVER"))); }
         auto& res = c->process((const uint8_t*)im.data(), r.w, r.h, r.w);
         auto segs = c->debugSegments(0); auto cor = c->debugCorners(0), cand = c->debugCandidates(0);
         if (r.t.empty()) for (auto& d : res.codes) printf("FP   %-22s %dx%d finder %.2f corrected %d erasures %d spare %d pads %d gs1 %d len %d at %.0f,%.0f side %.0f\n", r.file.c_str(), d.rows, d.cols, d.finder, d.message.correctedCw, d.message.erasuresUsed, d.message.minSpare, d.message.numPads, d.message.isGs1, d.message.payloadLen, d.quad[0], d.quad[1], D(d.quad[0], d.quad[1], d.quad[2], d.quad[3]));

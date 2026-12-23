@@ -6,6 +6,7 @@
 #include <cuda_runtime.h>
 #include <cstdint>
 #include "../decoder/iso16022_tables.h"
+#include "../decoder/qr_tables.h"
 
 namespace dmgpu {
 
@@ -21,6 +22,14 @@ inline constexpr int kMaxCand = 256;            // candidates returned per frame
 inline constexpr int kHash = 1 << 17;
 inline constexpr int kEndCell = 32;             // level pixels per bucket of the segment-end grid
 inline constexpr int kPool = 1 << 20;           // bytes of module samples returned per frame
+
+inline constexpr int kAuxHash = 1 << 15;         // tags for thinning scan lines and QR finders
+inline constexpr int kMaxScans = 640;           // barcode scan lines per frame
+inline constexpr int kMaxScanEdges = 512;       // edges kept per scan line
+inline constexpr int kEdgePool = 1 << 17;       // edge positions returned per frame
+inline constexpr int kMaxFinders = 1024, kMaxUnique = 192, kMaxQr = 160, kMaxQrOut = 64;
+
+inline constexpr int kQrStride = (dm::kQrMaxModules + 15) & ~15;  // samples are copied 16 bytes at a time
 
 struct Seed { uint16_t x, y; int8_t nx, ny; uint8_t level, mag; };      // level pixel position, unit normal to dark *127
 struct Seg { float ax, ay, bx, by; float contrast; int level; };        // a->b with the dark side on rot90(b-a) = (-ty, tx)
@@ -41,7 +50,13 @@ struct CandOut {
     int rank;
     int miss;            // damaged arm: 0 none, 1 bottom row, 2 left column of the sampled grid
 };
-struct Counters { int seeds, raw, segs, pairs, lc, pool, refined, cand, fits; };
+struct Counters { int seeds, raw, segs, pairs, lc, pool, refined, cand, fits, scans, scanOut, edges, finders, unique, qr, qrOut, qrPool; };
+
+struct Scan { float2 p, d; int level; };                                 // point inside a barcode and unit scan direction, level pixels
+struct ScanOut { float ox, oy, dx, dy, height; int n, offset, firstDark; };  // position = o + d * edge; n = 0: nothing emitted
+struct Finder { float2 c, u; float mu, mv, thr, contrast; int pol, level; };  // centre, axis, module size along u and rot90(u), level 0 px
+struct QrCand { int i, j, k; };                                          // finders at top left, top right, bottom left
+struct QrOut { float quad[8]; int dim, offset, inverse; float score; };  // corners TL TR BR BL; dim = 0: nothing emitted
 
 struct Params {
     cudaTextureObject_t tex[kLevels];                   // block-linear copies written by the pyramid kernel
@@ -59,6 +74,10 @@ struct Params {
     Pair* pairs; LCand* lc; Fit* fits;
     uint8_t* scratch;                                   // kMaxCand * 4 * kMaxModules
     CandOut* outCand; uint8_t* outPool; Counters* outCnt; // mapped host memory
+    uint32_t* aux; int auxClear;                          // aux hash; auxClear: words the pyramid kernel zeroes from hash on
+    Scan* scans; ScanOut* outScan; uint16_t* outEdges;
+    int* done;       // mapped host memory: [0] barcode, [1] QR branch finished
+    Finder* finders; Finder* unique; QrCand* qr; uint8_t* qrScratch; QrOut* outQr; uint8_t* outQrPool;
 };
 
 void launchPyramid(const Params&, cudaStream_t);
@@ -73,6 +92,13 @@ void launchArms(const Params&, cudaStream_t);        // recovery pass: corners f
 void launchSize(const Params&, cudaStream_t);
 void launchArmSize(const Params&, cudaStream_t);
 void launchFit(const Params&, cudaStream_t);
+void launchScanSeeds(const Params&, cudaStream_t);
+void launchScans(const Params&, cudaStream_t);
+void launchScansDone(const Params&, cudaStream_t);
+void launchQrDone(const Params&, cudaStream_t);
+void launchFinders(const Params&, cudaStream_t);
+void launchQrGroup(const Params&, cudaStream_t);
+void launchQrFit(const Params&, cudaStream_t);
 
 #ifdef __CUDACC__
 __device__ __forceinline__ float2 operator+(float2 a, float2 b) { return make_float2(a.x + b.x, a.y + b.y); }

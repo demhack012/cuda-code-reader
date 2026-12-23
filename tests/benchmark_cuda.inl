@@ -6,7 +6,9 @@ using cuda_gs1_dm::PipelineContext;
 static PipelineContext& ctxFor(int w, int h) {
     static std::map<std::pair<int, int>, std::unique_ptr<PipelineContext>> m;
     auto& p = m[{w, h}];
-    if (!p) { p = std::make_unique<PipelineContext>(w, h, 2); if (std::getenv("DM_RECOVER")) p->setRecovery(std::atoi(std::getenv("DM_RECOVER"))); }  // see setRecovery
+    if (!p) { p = std::make_unique<PipelineContext>(w, h, 2); if (std::getenv("DM_RECOVER")) p->setRecovery(std::atoi(std::getenv("DM_RECOVER")));
+        const unsigned D = cuda_gs1_dm::formatBit(cuda_gs1_dm::Format::DataMatrix), Q = cuda_gs1_dm::formatBit(cuda_gs1_dm::Format::QRCode);
+        p->setFormats(g_formats == "dm" ? D : g_formats == "qr" ? Q : g_formats == "linear" ? cuda_gs1_dm::kAllFormats & ~(D | Q) : cuda_gs1_dm::kAllFormats); }  // see setRecovery
     return *p;
 }
 static void stage(PipelineContext& c, int slot, const uint8_t* img, int w, int h) {
@@ -44,19 +46,20 @@ static int latencyCuda(const std::string& dir, const std::vector<Frame>& frames,
             std::vector<std::vector<uint8_t>> im;
             for (auto& f : frames) if (f.w == w && f.h == h && s.sel(f)) im.push_back(loadFrame(dir, f));
             if (im.empty()) continue;
-            std::vector<double> dev, host, cpu; int differ = 0;
+            std::vector<double> dev, host, cpu, cq, cl, cr; int differ = 0;
             for (int i = -100; i < iters; ++i) {
                 stage(c, 0, im[size_t(i + 100) % im.size()].data(), w, h);
                 auto t = Clock::now(); c.submitHost(0); const size_t nHost = c.wait(0).codes.size(); double a = usSince(t);
                 c.uploadOnly(0);  // submitHost does not fill the device image: the device run needs this frame there
                 t = Clock::now(); c.submitDevice(0); auto& r = c.wait(0); double b = usSince(t);
                 differ += r.codes.size() != nHost;
-                if (i >= 0) { host.push_back(a); dev.push_back(b); cpu.push_back(r.stats.cpuDecodeUs); }
+                if (i >= 0) { host.push_back(a); dev.push_back(b); cpu.push_back(r.stats.cpuDecodeUs); cq.push_back(r.stats.qrUs); cl.push_back(r.stats.linearUs); cr.push_back(r.stats.recoveryUs); }
             }
             char res[16]; snprintf(res, 16, "%dx%d", w, h);
             printf("%-10s %-22s %-7s %7.0f %7.0f %7.0f %7.0f  %s\n", res, s.name, "device", mean(dev), pct(dev, .5), pct(dev, .95), pct(dev, .99), gate(pct(dev, .95), s.devLimit));
             printf("%-10s %-22s %-7s %7.0f %7.0f %7.0f %7.0f  %s\n", res, s.name, "host", mean(host), pct(host, .5), pct(host, .95), pct(host, .99), gate(pct(host, .95), s.hostLimit));
             printf("%-10s %-22s %-7s %7.0f %7.0f %7.0f %7.0f\n", res, s.name, " (CPU)", mean(cpu), pct(cpu, .5), pct(cpu, .95), pct(cpu, .99));
+            printf("    of which P50/P95: QR %.0f/%.0f | linear %.0f/%.0f | recovery pass %.0f/%.0f\n", pct(cq, .5), pct(cq, .95), pct(cl, .5), pct(cl, .95), pct(cr, .5), pct(cr, .95));
             if (differ) printf("    note: %d of %d runs found a different number of codes through the two inputs (atomic append order)\n", differ, iters + 100);
             // Per-stage CUDA events (kernels launched one by one, not through the graph).
             std::map<std::string, std::vector<double>> st; std::vector<std::string> names; std::vector<double> up, tot;

@@ -64,24 +64,33 @@ static void score(const Frame& f, const std::vector<Det>& d, Stat& s, std::vecto
     if (missed) for (size_t i = 0; i < hit.size(); ++i) if (!hit[i]) missed->push_back(int(i));
 }
 
+static std::string g_formats = "dm";  // dm, qr, linear or all, for both engines
+static std::string hex(const std::string& b) { std::string h; char t[3]; for (unsigned char c : b) { snprintf(t, 3, "%02x", c); h += t; } return h; }
 static std::vector<Det> runZxing(const uint8_t* img, int w, int h) {
-    static const auto o = ZXing::ReaderOptions().formats(ZXing::BarcodeFormat::DataMatrix);  // defaults: try harder, rotate, invert, downscale
+    using F = ZXing::BarcodeFormat;
+    static const auto o = [] {  // defaults: try harder, rotate, invert, downscale
+        ZXing::BarcodeFormats f; const bool all = g_formats == "all"; std::vector<F> v;
+        if (all || g_formats == "dm") v.push_back(F::DataMatrix);
+        if (all || g_formats == "qr") v.push_back(F::QRCode);
+        if (all || g_formats == "linear") for (F x : {F::Code128, F::EAN13, F::EAN8, F::UPCE, F::Code39, F::ITF}) v.push_back(x);
+        return ZXing::ReaderOptions().formats(ZXing::BarcodeFormats(std::move(v)));
+    }();
     std::vector<Det> v;
     for (auto& r : ZXing::ReadBarcodes(ZXing::ImageView(img, w, h, ZXing::ImageFormat::Lum), o)) {
         auto p = r.position(); auto c = ZXing::PointF(0, 0); for (int i = 0; i < 4; ++i) c = c + ZXing::PointF(p[i]);
-        v.push_back({std::string(r.bytes().begin(), r.bytes().end()), r.symbologyIdentifier() == "]d2", float(c.x / 4), float(c.y / 4)});
+        v.push_back({std::string(r.bytes().begin(), r.bytes().end()), r.symbologyIdentifier() == "]d2" || r.symbologyIdentifier() == "]C1" || r.symbologyIdentifier() == "]Q3", float(c.x / 4), float(c.y / 4)});
     }
     return v;
 }
 
 #include "benchmark_cuda.inl"
 
-int main(int argc, char** argv) {
+static int run(int argc, char** argv) {
     enableRealtime();  // applies to both engines
     std::string dir = "data/dev", engine = "both", only, dump; int iters = 1000; bool accuracyOnly = false, latencyOnly = false;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
-        if (a == "--data") dir = argv[++i]; else if (a == "--engine") engine = argv[++i]; else if (a == "--only") only = argv[++i];
+        if (a == "--data") dir = argv[++i]; else if (a == "--engine") engine = argv[++i]; else if (a == "--formats") g_formats = argv[++i]; else if (a == "--only") only = argv[++i];
         else if (a == "--iters") iters = atoi(argv[++i]); else if (a == "--accuracy") accuracyOnly = true; else if (a == "--latency") latencyOnly = true;
         else if (a == "--dump") dump = argv[++i]; else { printf("unknown option %s\n", a.c_str()); return 2; }
     }
@@ -97,7 +106,7 @@ int main(int argc, char** argv) {
             auto log = [&](const char* e, const std::vector<Det>& d, Stat& s) {
                 std::vector<int> m, x; score(f, d, s, &m, &x);
                 for (int i : m) miss << e << "\tMISS\t" << f.file << "\t" << f.cat << "\t" << i << "\t" << f.codes[i].rows << "x" << f.codes[i].cols << "\t" << f.codes[i].px << "\n";
-                for (int i : x) miss << e << "\tFP\t" << f.file << "\t" << f.cat << "\t" << d[i].x << "," << d[i].y << "\t" << d[i].rows << "x" << d[i].cols << "\t" << d[i].bytes.size() << "\n";
+                for (int i : x) miss << e << "\tFP\t" << f.file << "\t" << f.cat << "\t" << d[i].x << "," << d[i].y << "\t" << d[i].rows << "x" << d[i].cols << "\t" << hex(d[i].bytes) << "\n";
             };
             if (engine != "cuda") { auto t = Clock::now(); auto d = runZxing(img.data(), f.w, f.h); zx[f.cat].us.push_back(usSince(t)); log("zxing", d, zx[f.cat]); }
             if (engine != "zxing") { double us = 0; auto d = runCuda(img.data(), f.w, f.h, us); cu[f.cat].us.push_back(us); log("cuda", d, cu[f.cat]); }
@@ -123,4 +132,7 @@ int main(int argc, char** argv) {
     }
     if (engine != "zxing" && !accuracyOnly) return latencyCuda(dir, frames, iters);
     return 0;
+}
+int main(int argc, char** argv) {
+    try { return run(argc, argv); } catch (const std::exception& e) { printf("error: %s\n", e.what()); return 3; }
 }

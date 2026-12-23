@@ -12,7 +12,7 @@ __global__ void kPyramid(Params P) {
     const int t = threadIdx.x, bx = blockIdx.x, by = blockIdx.y;
     if (bx == 0 && by == 0 && t == 0) *P.cnt = Counters{};
     {   // Clears hash | seed tags | end buckets on the side: with host input this kernel waits for PCIe anyway.
-        const int g = (by * gridDim.x + bx) * 256 + t, n = (2 * kHash + P.end0[kLevels] + 3) / 4;
+        const int g = (by * gridDim.x + bx) * 256 + t, n = (P.auxClear + 3) / 4;
         for (int i = g; i < n; i += gridDim.x * gridDim.y * 256) reinterpret_cast<uint4*>(P.hash)[i] = make_uint4(0, 0, 0, 0);
     }
     __shared__ uint4 in4[256];                       // 128 bytes x 32 rows

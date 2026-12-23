@@ -9,12 +9,18 @@
 
 namespace cuda_gs1_dm {
 
+using dm::Format;
+constexpr unsigned kAllFormats = 0xFF;
+constexpr unsigned formatBit(Format f) { return 1u << int(f); }
+
 struct Detection {
-    dm::DecodeResult message;   // payload bytes, GS1 flag, RS statistics
-    float quad[8];              // x,y of: L corner, end of columns arm, opposite corner, end of rows arm
-    int rows, cols;
+    dm::DecodeResult message;   // format, payload bytes, GS1 flag, RS statistics
+    float quad[8];              // x,y of the corners. DataMatrix: L corner, end of columns arm, opposite corner, end of
+                                // rows arm. QR: top left, top right, bottom right, bottom left. Linear: any order around it
+    int rows, cols;             // modules; 1 x 0 for linear codes
     bool inverse, mirrored;
     float finder;               // finder/clock agreement, about 0..1
+    Format format() const { return message.format; }
     std::string_view text() const { return message.text(); }
     const char* aim() const { return message.aim(); }  // "]d2" GS1, "]d1" otherwise
     void center(float& x, float& y) const {
@@ -22,7 +28,7 @@ struct Detection {
     }
 };
 
-struct FrameStats { int seeds, refined, segments, edges, pairs, corners, candidates, emitted; double cpuDecodeUs; };
+struct FrameStats { int seeds, refined, segments, edges, pairs, corners, candidates, emitted; double cpuDecodeUs; int scans, finders, qrGroups, qrGrids; double qrUs, linearUs, recoveryUs; };
 
 struct FrameResult {
     std::vector<Detection> codes;  // capacity is reserved once; no per-frame allocation
@@ -32,6 +38,7 @@ struct FrameResult {
 struct StageTime { const char* name; double us; };
 
 struct Candidate { float quad[8]; int sizeIdx; float finder; bool inverse; };
+struct QrFinder { float x, y, moduleU, moduleV; int level; };
 struct Segment { float ax, ay, bx, by, contrast; int level; };
 
 // One context serves one image size. Every slot owns its image buffer, stream and CUDA graph, so
@@ -55,6 +62,9 @@ public:
     // keeps code-free clutter frames under 1 ms (up to about 5 ms with it on).
     void setRecovery(int minCodes);
 
+    // Bits of formatBit(): only these are searched for. Rebuilds the GPU graphs, so not while a frame is in flight.
+    void setFormats(unsigned formats);
+
     void submitHost(int slot);    // async upload of hostInput + GPU stages
     void submitDevice(int slot);  // GPU stages on deviceInput as is
     const FrameResult& wait(int slot);
@@ -68,6 +78,7 @@ public:
     std::vector<Segment> debugSegments(int slot);
     std::vector<Candidate> debugCandidates(int slot);  // fitted grids handed to the CPU
     std::vector<Candidate> debugCorners(int slot);     // L corners before fitting (sizeIdx = -1)
+    std::vector<QrFinder> debugFinders(int slot);
     std::vector<uint8_t> debugLevel(int slot, int level, int& w, int& h);
 
 private:

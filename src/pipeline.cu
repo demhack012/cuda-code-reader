@@ -1,8 +1,12 @@
 // Buffers, texture binding, CUDA graph capture, streaming slots and host-side decoding.
 #include "cuda_gs1_dm.h"
 #include "kernels/common.cuh"
+#include "linear_decoder.h"
+#include "qr_decoder.h"
 
 #include <algorithm>
+#include <atomic>
+#include <emmintrin.h>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -18,10 +22,14 @@ using namespace dmgpu;
 
 namespace {
 struct Stage { const char* name; void (*run)(const Params&, cudaStream_t); };
-const Stage kStages[] = {
-    {"1a pyramid", launchPyramid}, {"1b seeds+tensor", launchSeeds}, {"2a refine seeds", launchRefine},
+const Stage kCommon[] = {{"1a pyramid", launchPyramid}, {"1b seeds+tensor", launchSeeds}};
+const Stage kMatrix[] = {{"2a refine seeds", launchRefine},
     {"2b grow edges", launchGrow}, {"2c dedup", launchDedup},         {"2d corners", launchPairs},
     {"2e clock sides", launchClock}, {"3a size", launchSize}, {"3b fit+sample", launchFit}};
+
+const Stage kLinear[] = {{"4a scan seeds", launchScanSeeds}, {"4b scan lines", launchScans}, {"4c signal", launchScansDone}};
+const Stage kQr[] = {{"5a finders", launchFinders}, {"5b groups", launchQrGroup}, {"5c QR fit+sample", launchQrFit}, {"5d signal", launchQrDone}};
+constexpr unsigned kDmBit = dm::formatBit(dm::Format::DataMatrix), kQrBit = dm::formatBit(dm::Format::QRCode), kLinearBits = kAllFormats & ~(kDmBit | kQrBit);
 
 // Second pass over the edges already on the device, only for frames with too few codes.
 const Stage kRecovery[] = {{"R arms", launchArms}, {"R size", launchArmSize}, {"R fit+sample", launchFit}};
@@ -37,19 +45,23 @@ constexpr float kFirstBorder = .15f, kFirstFinder = .45f;
 constexpr float kRecoveryBorder = .25f;
 constexpr int kFirstBudget = 400;  // check codewords of failed first attempts per frame (about 1 us each)
 
-struct Worker { dm::DecodeScratch scratch; uint8_t mods[dm::kMaxModules], conf[dm::kMaxModules], soft[dm::kMaxModules]; };
+struct Worker { dm::DecodeScratch scratch; uint8_t mods[dm::kMaxModules], conf[dm::kMaxModules], soft[dm::kQrMaxModules]; };
+struct LinearRead { dm::LinearResult r; float ax, ay, bx, by, dx, dy, len, lo, hi, pad; int votes; };  // a->b along the code, lo..hi across it
 
 struct Slot {
     uint8_t* host = nullptr;
     uint8_t* dev = nullptr;
     cudaArray_t arr[kLevels] = {};
     Params P{};
-    cudaStream_t stream = nullptr;
+    cudaStream_t stream = nullptr, side[2] = {};  // side: only used to describe the parallel graph branches
     cudaGraph_t graph[3] = {};        // [0] image already on the device, [1] image in pinned host memory
     cudaGraphExec_t exec[3] = {};              // [2] recovery pass
     CandOut* cand = nullptr;
     uint8_t* pool = nullptr;
     Counters* cnt = nullptr;
+    QrOut* qr = nullptr; uint8_t* qrPool = nullptr;
+    ScanOut* scan = nullptr; uint16_t* edges = nullptr;
+    volatile int* done = nullptr;
     FrameResult result;
     std::vector<CandOut> lastCand;  // diagnostics
     std::vector<void*> devMem;
@@ -77,11 +89,26 @@ struct PipelineContext::Impl {
     std::vector<Slot> slots;
     Worker work;
     dm::DecodeResult tmp;
+    FrameResult* result = nullptr;  // of the slot being decoded
 
     // The GPU only writes candidates it emits, so slots are marked empty again after each frame.
-    static void clearOut(Slot& s) { for (int i = 0; i < kMaxCand; ++i) s.cand[i].sizeIdx = -1; }
+    static void clearOut(Slot& s) {
+        for (int i = 0; i < kMaxCand; ++i) s.cand[i].sizeIdx = -1;
+        for (int i = 0; i < kMaxQrOut; ++i) s.qr[i].dim = 0;
+        for (int i = 0; i < kMaxScans; ++i) s.scan[i].n = 0;
+    }
+    unsigned formats = kAllFormats;
+    std::vector<Stage> stages;
+    std::vector<LinearRead> reads;
+    std::vector<ScanOut> scanCopy; std::vector<uint16_t> edgeCopy;
+    void selectStages();
+    void capture(Slot& s);
+    void releaseGraphs(Slot& s) { for (int k = 0; k < 3; ++k) if (s.exec[k]) { cudaGraphExecDestroy(s.exec[k]); cudaGraphDestroy(s.graph[k]); s.exec[k] = nullptr; } }
+    void decodeQrCodes(Slot& s);
+    void decodeLinearCodes(Slot& s);
+    bool covered(const float* q) const;
     void init(Slot& s);
-    void run(Slot& s, bool host) { for (const Stage& st : kStages) (host && &st == kStages ? launchPyramidHost : st.run)(s.P, s.stream); }
+    void run(Slot& s, bool host);
     void decode(Slot& s, bool recovery);
     int recoverBelow = 1;
     bool strict = false;  // decoding the recovery pass
@@ -91,6 +118,7 @@ struct PipelineContext::Impl {
 
 void PipelineContext::Impl::init(Slot& s) {
     CU(cudaStreamCreateWithFlags(&s.stream, cudaStreamNonBlocking));
+    for (auto& st : s.side) CU(cudaStreamCreateWithFlags(&st, cudaStreamNonBlocking));
     Params& P = s.P;
     size_t pit;
     CU(cudaMallocPitch((void**)&s.dev, &pit, w, h));
@@ -116,7 +144,7 @@ void PipelineContext::Impl::init(Slot& s) {
     P.cellJ = s.alloc<float4>(P.cell0[kLevels]);
     P.cnt = s.alloc<Counters>(1);
     P.seeds = s.alloc<Seed>(kMaxSeeds); P.refined = s.alloc<Seed>(kMaxRaw);
-    P.raw = s.alloc<Seg>(kMaxRaw); P.segs = s.alloc<Seg>(kMaxSegs); P.hash = s.alloc<uint32_t>(2 * kHash + P.end0[kLevels] + 4);
+    P.raw = s.alloc<Seg>(kMaxRaw); P.segs = s.alloc<Seg>(kMaxSegs); P.auxClear = 2 * kHash + P.end0[kLevels] + kAuxHash; P.hash = s.alloc<uint32_t>(P.auxClear + 4); P.aux = P.hash + 2 * kHash + P.end0[kLevels];
     P.pairs = s.alloc<Pair>(kMaxPairs); P.lc = s.alloc<LCand>(kMaxArmL); P.fits = s.alloc<Fit>(kMaxArmL); P.head = reinterpret_cast<int*>(P.hash + 2 * kHash); P.next = s.alloc<int>(kMaxSegs);
     P.scratch = s.alloc<uint8_t>(size_t(kMaxCand) * 4 * dm::kMaxModules);
     // Results go straight to mapped, cacheable pinned memory: only what was written crosses PCIe.
@@ -126,8 +154,45 @@ void PipelineContext::Impl::init(Slot& s) {
     CU(cudaHostGetDevicePointer((void**)&P.outCand, s.cand, 0));
     CU(cudaHostGetDevicePointer((void**)&P.outPool, s.pool, 0));
     CU(cudaHostGetDevicePointer((void**)&P.outCnt, s.cnt, 0));
+    P.scans = s.alloc<Scan>(kMaxScans); P.finders = s.alloc<Finder>(kMaxFinders); P.unique = s.alloc<Finder>(kMaxUnique); P.qr = s.alloc<QrCand>(kMaxQr);
+    P.qrScratch = s.alloc<uint8_t>(size_t(kMaxQrOut) * 4 * kQrStride);
+    CU(cudaHostAlloc(&s.scan, sizeof(ScanOut) * kMaxScans, cudaHostAllocMapped)); CU(cudaHostGetDevicePointer((void**)&P.outScan, s.scan, 0));
+    CU(cudaHostAlloc(&s.edges, sizeof(uint16_t) * kEdgePool, cudaHostAllocMapped)); CU(cudaHostGetDevicePointer((void**)&P.outEdges, s.edges, 0));
+    CU(cudaHostAlloc(&s.qr, sizeof(QrOut) * kMaxQrOut, cudaHostAllocMapped)); CU(cudaHostGetDevicePointer((void**)&P.outQr, s.qr, 0));
+    CU(cudaHostAlloc(&s.qrPool, kPool, cudaHostAllocMapped)); CU(cudaHostGetDevicePointer((void**)&P.outQrPool, s.qrPool, 0));
+    CU(cudaHostAlloc((void**)&s.done, 2 * sizeof(int), cudaHostAllocMapped)); CU(cudaHostGetDevicePointer((void**)&P.done, (void*)s.done, 0)); s.done[0] = 0; s.done[1] = 0;
+    std::memset(s.cnt, 0, sizeof(Counters));
     s.result.codes.reserve(kMaxCand);
     clearOut(s);
+    capture(s);
+}
+
+void PipelineContext::Impl::selectStages() {
+    stages.assign(std::begin(kCommon), std::end(kCommon));
+    if (formats & kDmBit) stages.insert(stages.end(), std::begin(kMatrix), std::end(kMatrix));
+    if (formats & kLinearBits) stages.insert(stages.end(), std::begin(kLinear), std::end(kLinear));
+    if (formats & kQrBit) stages.insert(stages.end(), std::begin(kQr), std::end(kQr));
+}
+
+// The three searches share only the first two stages. Each mostly waits for texture fetches, so they run side by side.
+void PipelineContext::Impl::run(Slot& s, bool host) {
+    (host ? launchPyramidHost : launchPyramid)(s.P, s.stream); launchSeeds(s.P, s.stream);
+    struct Branch { unsigned bits; const Stage* a; const Stage* b; };
+    const Branch all[3] = {{kDmBit, std::begin(kMatrix), std::end(kMatrix)}, {kQrBit, std::begin(kQr), std::end(kQr)}, {kLinearBits, std::begin(kLinear), std::end(kLinear)}};
+    cudaEvent_t fork, join; CU(cudaEventCreateWithFlags(&fork, cudaEventDisableTiming)); CU(cudaEventCreateWithFlags(&join, cudaEventDisableTiming));
+    CU(cudaEventRecord(fork, s.stream));
+    cudaStream_t used[3]; int n = 0;
+    for (const Branch& b : all) if (formats & b.bits) {
+        cudaStream_t st = n ? s.side[n - 1] : s.stream; used[n++] = st;
+        if (st != s.stream) CU(cudaStreamWaitEvent(st, fork, 0));
+        for (const Stage* k = b.a; k != b.b; ++k) k->run(s.P, st);
+    }
+    for (int i = 1; i < n; ++i) { CU(cudaEventRecord(join, used[i])); CU(cudaStreamWaitEvent(s.stream, join, 0)); }
+    cudaEventDestroy(fork); cudaEventDestroy(join);
+}
+
+void PipelineContext::Impl::capture(Slot& s) {
+    releaseGraphs(s);
 
     for (int k = 0; k < 3; ++k) {
         CU(cudaStreamBeginCapture(s.stream, cudaStreamCaptureModeThreadLocal));
@@ -143,18 +208,19 @@ PipelineContext::PipelineContext(int width, int height, int slots) : d(new Impl)
     cudaSetDeviceFlags(cudaDeviceScheduleSpin);  // no effect if the application already created a context
     d->w = width; d->h = height;
     d->slots.resize(std::max(1, slots));
-    dm::decoderWarmup();
+    dm::decoderWarmup(); dm::qrWarmup();
+    d->reads.reserve(kMaxScans); d->scanCopy.resize(kMaxScans); d->edgeCopy.resize(kEdgePool); d->selectStages();
     for (Slot& s : d->slots) d->init(s);
 }
 
 PipelineContext::~PipelineContext() {
     for (Slot& s : d->slots) {
         cudaStreamSynchronize(s.stream);
-        for (int k = 0; k < 3; ++k) { cudaGraphExecDestroy(s.exec[k]); cudaGraphDestroy(s.graph[k]); } cudaStreamDestroy(s.stream);
+        d->releaseGraphs(s); cudaStreamDestroy(s.stream); for (auto st : s.side) cudaStreamDestroy(st);
         for (int l = 0; l < kLevels; ++l) { cudaDestroyTextureObject(s.P.tex[l]); cudaDestroySurfaceObject(s.P.surf[l]); cudaFreeArray(s.arr[l]); }
         cudaFree(s.dev);
         for (void* p : s.devMem) cudaFree(p);
-        cudaFreeHost(s.host); cudaFreeHost(s.cand); cudaFreeHost(s.pool); cudaFreeHost(s.cnt);
+        cudaFreeHost(s.host); cudaFreeHost(s.cand); cudaFreeHost(s.pool); cudaFreeHost(s.cnt); cudaFreeHost(s.qr); cudaFreeHost(s.qrPool); cudaFreeHost(s.scan); cudaFreeHost(s.edges); cudaFreeHost((void*)s.done);
     }
 }
 
@@ -164,28 +230,45 @@ int PipelineContext::hostPitch() const { return d->pitch; }
 int PipelineContext::devicePitch() const { return d->pitch; }
 
 void PipelineContext::submitHost(int slot) {
-    Slot& s = d->slots[slot];
+    Slot& s = d->slots[slot]; s.done[0] = 0; s.done[1] = 0;
     static const bool dma = std::getenv("DM_DMA") != nullptr;  // separate DMA copy, for comparison
     if (dma) { CU(cudaMemcpyAsync(s.dev, s.host, size_t(d->pitch) * d->h, cudaMemcpyHostToDevice, s.stream)); submitDevice(slot); return; }
     CU(cudaGraphLaunch(s.exec[1], s.stream));
     cudaStreamQuery(s.stream);
 }
 void PipelineContext::submitDevice(int slot) {
-    Slot& s = d->slots[slot];
+    Slot& s = d->slots[slot]; s.done[0] = 0; s.done[1] = 0;
     CU(cudaGraphLaunch(s.exec[0], s.stream));
     cudaStreamQuery(s.stream);  // nudges the WDDM command queue so work starts before wait()
 }
 const FrameResult& PipelineContext::wait(int slot) {
     Slot& s = d->slots[slot];
+    s.result.codes.clear(); d->result = &s.result; s.result.stats.qrUs = s.result.stats.linearUs = 0;
+    // Barcodes and QR codes are usually ready before the DataMatrix search ends: they are decoded in the meantime.
+    using Us = std::chrono::duration<double, std::micro>;
+    bool todo[2] = {(d->formats & kLinearBits) != 0, (d->formats & kQrBit) != 0}; double early = 0;
+    for (unsigned n = 0; todo[0] || todo[1]; ++n) {
+        bool any = false;
+        const bool idle = n % 64 == 63 && cudaStreamQuery(s.stream) != cudaErrorNotReady;  // finished or failed: do not rely on the flags
+        for (int k = 0; k < 2; ++k) if (todo[k] && (s.done[k] || idle)) {
+            if (idle) CU(cudaStreamSynchronize(s.stream));
+            std::atomic_thread_fence(std::memory_order_acquire);
+            const auto t = std::chrono::steady_clock::now(); if (k) d->decodeQrCodes(s); else d->decodeLinearCodes(s);
+            const double us = Us(std::chrono::steady_clock::now() - t).count(); (k ? s.result.stats.qrUs : s.result.stats.linearUs) = us; early += us; todo[k] = false; any = true;
+        }
+        if (!any) _mm_pause();
+    }
     CU(cudaStreamSynchronize(s.stream));
     auto t = std::chrono::steady_clock::now();
     d->decode(s, false);
-    if (int(s.result.codes.size()) < d->recoverBelow) {
+    if (int(s.result.codes.size()) < d->recoverBelow && (d->formats & kDmBit)) {
+        const auto r = std::chrono::steady_clock::now();
         CU(cudaGraphLaunch(s.exec[2], s.stream));
         CU(cudaStreamSynchronize(s.stream));
         d->decode(s, true);
+        s.result.stats.recoveryUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - r).count();
     }
-    s.result.stats.cpuDecodeUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t).count();
+    s.result.stats.cpuDecodeUs = early + Us(std::chrono::steady_clock::now() - t).count();
     return s.result;
 }
 const FrameResult& PipelineContext::process(const uint8_t* img, int width, int height, int pitch) {
@@ -225,10 +308,107 @@ bool PipelineContext::Impl::tryDecode(const uint8_t* z, int idx, float finder, b
     return attempt(z, n, idx, 0, true, finder) || attempt(soft, n, idx, 0, true, finder);
 }
 
+bool PipelineContext::Impl::covered(const float* q) const {
+    const float x = (q[0] + q[2] + q[4] + q[6]) / 4, y = (q[1] + q[3] + q[5] + q[7]) / 4;
+    for (const Detection& d : result->codes) if (insideQuad(d.quad, x, y)) return true;
+    return false;
+}
+
+void PipelineContext::Impl::decodeQrCodes(Slot& s) {
+    if (!(formats & kQrBit)) return;
+    int order[kMaxQrOut], n = 0;
+    for (int i = 0; i < kMaxQrOut; ++i) if (s.qr[i].dim) order[n++] = i;
+    std::sort(order, order + n, [&](int a, int b) { return s.qr[a].score > s.qr[b].score; });
+    int budget = 40000;  // modules sampled again with other thresholds
+    for (int pass = 0; pass < 2; ++pass) for (int i = 0; i < n; ++i) {
+        if (order[i] < 0) continue;
+        const QrOut& q = s.qr[order[i]]; const uint8_t* z = s.qrPool + q.offset; const int D = q.dim;
+        if (covered(q.quad)) { order[i] = -1; continue; }
+        auto good = [&](const uint8_t* v, int shift) { budget -= pass * D * D; return dm::decodeQr(v, D, shift, tmp) && tmp.evidenceBits >= (tmp.padValid ? 24.f : 40.f); };
+        bool ok;
+        if (!pass) ok = good(z, 0);
+        else {
+            if (budget <= 0) break;
+            uint8_t* soft = work.soft;  // see tryDecode
+            for (int r = 0; r < D; ++r) for (int c = 0; c < D; ++c) {
+                const int k = r * D + c, v = z[k], nb = (r ? z[k - D] : v) + (r < D - 1 ? z[k + D] : v) + (c ? z[k - 1] : v) + (c < D - 1 ? z[k + 1] : v);
+                soft[k] = uint8_t(std::clamp(v + (4 * v - nb) / 8, 0, 255));
+            }
+            ok = good(soft, 0) || good(z, -28) || good(z, 28);
+        }
+        if (!ok) continue;
+        order[i] = -1;
+        result->codes.emplace_back(); Detection& d = result->codes.back();
+        d.message = tmp; std::memcpy(d.quad, q.quad, sizeof d.quad); d.rows = d.cols = D; d.inverse = q.inverse != 0; d.mirrored = tmp.mirrored; d.finder = q.score;
+    }
+}
+
+void PipelineContext::Impl::decodeLinearCodes(Slot& s) {
+    if (!(formats & kLinearBits)) return;
+    reads.clear();
+    float e[kMaxScanEdges]; dm::LinearResult r[4];
+    // Freshly written by the GPU, so nothing is cached: one block copy is much faster than scattered reads.
+    const int ns = std::min(s.cnt->scans, kMaxScans); int ne = 0;
+    std::memcpy(scanCopy.data(), s.scan, ns * sizeof(ScanOut));
+    for (int i = 0; i < ns; ++i) if (scanCopy[i].n) ne = std::max(ne, scanCopy[i].offset + scanCopy[i].n);
+    std::memcpy(edgeCopy.data(), s.edges, ne * sizeof(uint16_t));
+    for (int i = 0; i < ns; ++i) {
+        const ScanOut& o = scanCopy[i];
+        if (!o.n) continue;
+        const uint16_t* E = edgeCopy.data() + o.offset; const float L = std::sqrt(o.dx * o.dx + o.dy * o.dy);
+        // A line across a barcode that already has its votes only extends it: same ends, same number of edges.
+        bool known = false;
+        for (LinearRead& t : reads) {
+            if (t.votes < 2) continue;
+            const float c = (o.dx * t.dx + o.dy * t.dy) / L; if (std::fabs(c) < .996f) continue;
+            const float mx = .5f * (t.ax + t.bx) - o.ox, my = .5f * (t.ay + t.by) - o.oy, mid = (mx * o.dx + my * o.dy) / (L * L), half = .5f * t.len / L;
+            const float v = -(o.ox + o.dx * mid - .5f * (t.ax + t.bx)) * t.dy + (o.oy + o.dy * mid - .5f * (t.ay + t.by)) * t.dx;
+            const float gap = v < t.lo ? t.lo - v : v > t.hi ? v - t.hi : 0; if (gap > std::max(60.f, .3f * t.len)) continue;
+            const float tol = .02f * half + 2.f / L; const int n = t.r.last - t.r.first;
+            const uint16_t* a = std::lower_bound(E, E + o.n, uint16_t(std::clamp(mid - half - tol, 0.f, 65535.f)));
+            if (a + n >= E + o.n || std::fabs(*a - (mid - half)) > tol || std::fabs(a[n] - (mid + half)) > tol) continue;
+            ++t.votes; t.lo = std::min(t.lo, v); t.hi = std::max(t.hi, v); known = true; break;
+        }
+        if (known) continue;
+        for (int k = 0; k < o.n; ++k) e[k] = E[k];
+        {
+            const int n = dm::decodeLinear(e, o.n, o.firstDark != 0, formats, r, 4);
+            for (int j = 0; j < n; ++j) {
+                LinearRead q{r[j]}; const float a = e[r[j].first], b = e[r[j].last];
+                q.ax = o.ox + o.dx * a; q.ay = o.oy + o.dy * a; q.bx = o.ox + o.dx * b; q.by = o.oy + o.dy * b; q.len = (b - a) * L; q.dx = o.dx / L; q.dy = o.dy / L; q.pad = o.height * .5f; q.lo = q.hi = 0; q.votes = 1;
+                bool merged = false;
+                for (LinearRead& t : reads) {  // same text on a parallel line close by: same barcode
+                    if (t.r.format != q.r.format || t.r.view() != q.r.view()) continue;
+                    const float mx = .5f * (q.ax + q.bx - t.ax - t.bx), my = .5f * (q.ay + q.by - t.ay - t.by), u = mx * t.dx + my * t.dy, v = -mx * t.dy + my * t.dx;
+                    const float gap = v < t.lo ? t.lo - v : v > t.hi ? v - t.hi : 0;
+                    if (std::fabs(u) > .3f * t.len || gap > std::max(60.f, .3f * t.len)) continue;
+                    if (v < t.lo - 3 || v > t.hi + 3) ++t.votes;
+                    t.lo = std::min(t.lo, v); t.hi = std::max(t.hi, v); t.pad = std::max(t.pad, q.pad); merged = true; break;
+                }
+                if (!merged) reads.push_back(q);
+            }
+        }
+    }
+    std::sort(reads.begin(), reads.end(), [](const LinearRead& a, const LinearRead& b) { return a.votes != b.votes ? a.votes > b.votes : a.len > b.len; });
+    for (const LinearRead& t : reads) {
+        // One line is enough only for a clean Code 128: the other checks are too weak on their own.
+        if (t.r.format == dm::Format::UPCE && t.votes < 3) continue;
+        if (t.votes < 2 && !(t.r.format == dm::Format::Code128 && t.r.error < .35f && t.r.len >= 3)) continue;
+        Detection d; const float nx = -t.dy, ny = t.dx, lo = t.lo - t.pad, hi = t.hi + t.pad;
+        const float q[8] = {t.ax + nx * lo, t.ay + ny * lo, t.bx + nx * lo, t.by + ny * lo, t.bx + nx * hi, t.by + ny * hi, t.ax + nx * hi, t.ay + ny * hi};
+        bool again = covered(q);  // or a second piece of a barcode that something lies across
+        for (const Detection& o : result->codes) if (o.message.format == t.r.format && o.text() == t.r.view()) { float x, y; o.center(x, y); again |= std::hypot(x - .5f * (t.ax + t.bx), y - .5f * (t.ay + t.by)) < .5f * t.len; }
+        if (again) continue;
+        std::memcpy(d.quad, q, sizeof q); std::memcpy(d.message.payload, t.r.text, t.r.len);
+        d.message.payloadLen = t.r.len; d.message.format = t.r.format; d.message.isGs1 = t.r.gs1; d.rows = 1; d.cols = 0; d.inverse = t.r.inverse; d.mirrored = false; d.finder = 1;
+        result->codes.push_back(d);
+    }
+}
+
 void PipelineContext::Impl::decode(Slot& s, bool recovery) {
+    result = &s.result;
     FrameResult& R = s.result;
     strict = recovery;
-    if (!recovery) R.codes.clear();
     int order[kMaxCand], n = 0;
     float key[kMaxCand];
     for (int i = 0; i < kMaxCand; ++i) {
@@ -237,7 +417,8 @@ void PipelineContext::Impl::decode(Slot& s, bool recovery) {
         key[i] = c.finder * std::sqrt(quadArea(c.quad));  // big symbols first: their inner regions look like small ones
         order[n++] = i;
     }
-    R.stats = {s.cnt->seeds, s.cnt->refined, s.cnt->raw, s.cnt->segs, s.cnt->pairs, s.cnt->lc, n, int(0), 0};
+    R.stats = {s.cnt->seeds, s.cnt->refined, s.cnt->raw, s.cnt->segs, s.cnt->pairs, s.cnt->lc, n, int(0), 0, s.cnt->scans, s.cnt->unique, s.cnt->qr, 0, R.stats.qrUs, R.stats.linearUs, 0};
+    for (int i = 0; i < kMaxQrOut; ++i) R.stats.qrGrids += s.qr[i].dim > 0;
     std::sort(order, order + n, [&](int a, int b) { return key[a] > key[b]; });
     // Share of border modules (solid L, alternating clocks) that read wrong in the sampled grid.
     float bad[kMaxCand] = {};
@@ -250,11 +431,6 @@ void PipelineContext::Impl::decode(Slot& s, bool recovery) {
     };
     // A frame that overflowed the corner lists is dense clutter and has already used its GPU time.
     int budget = s.cnt->pairs > kMaxPairs || s.cnt->lc > kMaxL ? 0 : kRetryBudget, firstBudget = kFirstBudget;
-    auto covered = [&](const CandOut& c) {
-        const float x = (c.quad[0] + c.quad[2] + c.quad[4] + c.quad[6]) / 4, y = (c.quad[1] + c.quad[3] + c.quad[5] + c.quad[7]) / 4;
-        for (const Detection& d : R.codes) if (insideQuad(d.quad, x, y)) return true;
-        return false;
-    };
     int retry[kMaxCand];
     for (int pass = 0; pass < 2; ++pass) {  // one cheap attempt for everything before the expensive retries
         if (pass) {  // cleanest borders first, so that the budget is spent on the likely symbols
@@ -266,7 +442,7 @@ void PipelineContext::Impl::decode(Slot& s, bool recovery) {
             if (order[k] < 0) continue;
             const CandOut& c = s.cand[order[k]];
             const uint8_t* z = s.pool + c.offset;
-            if (covered(c)) { order[k] = -1; continue; }
+            if (covered(c.quad)) { order[k] = -1; continue; }
             if (!pass) bad[k] = borderErrors(z, c.sizeIdx, c.miss);
             if (bad[k] > (recovery ? kRecoveryBorder : pass ? kRetryBorder : kFirstBorder) || c.finder < kFirstFinder) { order[k] = -1; continue; }
             if (pass) {
@@ -293,11 +469,16 @@ void PipelineContext::Impl::decode(Slot& s, bool recovery) {
 }
 
 void PipelineContext::setRecovery(int minCodes) { d->recoverBelow = minCodes; }
+void PipelineContext::setFormats(unsigned formats) {
+    if (!(formats & kAllFormats)) throw std::invalid_argument("no format selected");
+    d->formats = formats & kAllFormats; d->selectStages();
+    for (Slot& s : d->slots) { CU(cudaStreamSynchronize(s.stream)); Impl::clearOut(s); std::memset(s.cnt, 0, sizeof(Counters)); d->capture(s); }
+}
 
 std::vector<StageTime> PipelineContext::profile(int slot) {
     Slot& s = d->slots[slot];
-    constexpr int N = int(std::size(kStages));
-    cudaEvent_t ev[N + 1];
+    const std::vector<Stage>& kStages = d->stages; const int N = int(kStages.size());
+    std::vector<cudaEvent_t> ev(N + 1);
     for (auto& e : ev) CU(cudaEventCreate(&e));
     CU(cudaEventRecord(ev[0], s.stream));
     for (int i = 0; i < N; ++i) { kStages[i].run(s.P, s.stream); CU(cudaEventRecord(ev[i + 1], s.stream)); }
@@ -335,6 +516,12 @@ std::vector<Candidate> PipelineContext::debugCorners(int slot) {
     Slot& s = d->slots[slot]; const int n = std::min(s.cnt->lc, d->recoverBelow ? kMaxArmL : kMaxL); std::vector<LCand> lc(n); std::vector<Candidate> v;
     if (n) CU(cudaMemcpy(lc.data(), s.P.lc, n * sizeof(LCand), cudaMemcpyDeviceToHost));
     for (const LCand& q : lc) v.push_back({{q.p0.x, q.p0.y, q.pA.x, q.pA.y, q.p3.x, q.p3.y, q.pB.x, q.pB.y}, -1, q.score, q.pol < 0});
+    return v;
+}
+std::vector<QrFinder> PipelineContext::debugFinders(int slot) {
+    Slot& s = d->slots[slot]; const int n = std::min(s.cnt->unique, kMaxUnique); std::vector<Finder> f(n); std::vector<QrFinder> v;
+    if (n) CU(cudaMemcpy(f.data(), s.P.unique, n * sizeof(Finder), cudaMemcpyDeviceToHost));
+    for (const Finder& q : f) v.push_back({q.c.x, q.c.y, q.mu, q.mv, q.level});
     return v;
 }
 std::vector<uint8_t> PipelineContext::debugLevel(int slot, int l, int& w, int& h) {
