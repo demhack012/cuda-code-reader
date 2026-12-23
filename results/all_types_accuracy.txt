@@ -1,0 +1,205 @@
+suite   category       codes |  cuda%   FP   P50 ms   | zxing%   FP   P50 ms   |  speedup(P50)
+code93  code93_size       36 |  100.00    0   15.921 |   27.78    0   39.189 | 2x
+code93  code93_rotation    19 |  100.00    0   17.694 |   47.37    0   40.334 | 2x
+code93  code93_tilt       16 |  100.00    0   12.047 |   43.75    0   39.896 | 3x
+code93  code93_stress     55 |   98.18    0   12.816 |   30.91    0   40.108 | 3x
+codabar codabar_size      36 |  100.00    0   11.166 |   33.33    0   38.851 | 3x
+codabar codabar_rotation    16 |  100.00    0   24.109 |   18.75    0   45.875 | 2x
+codabar codabar_tilt      18 |  100.00    0   22.506 |   33.33    0   39.004 | 2x
+codabar codabar_stress    55 |   96.36    0   17.915 |   29.09    0   41.161 | 2x
+addon   addon_size        36 |  100.00    0    8.713 |    0.00   20   36.741 | 4x
+addon   addon_rotation    17 |  100.00    0   11.195 |    0.00   13   38.265 | 3x
+addon   addon_tilt        16 |  100.00    0   17.971 |    0.00   11   40.212 | 2x
+addon   addon_stress      52 |  100.00    0   10.435 |    0.00   19   38.372 | 4x
+msi     msi_size          36 |  100.00    0   15.274 |    0.00    0   36.087 | 2x
+msi     msi_rotation      20 |  100.00    0   17.968 |    0.00    0   38.391 | 2x
+msi     msi_tilt          18 |  100.00    0   22.159 |    0.00    0   35.156 | 2x
+msi     msi_stress        57 |  100.00    0   12.260 |    0.00    0   39.221 | 3x
+code11  code11_size       36 |  100.00    0   11.059 |    0.00    0   34.797 | 3x
+code11  code11_rotation    20 |  100.00    0   26.070 |    0.00    0   46.911 | 2x
+code11  code11_tilt       18 |  100.00    0   32.132 |    0.00    0   40.599 | 1x
+code11  code11_stress     58 |   98.28    0   18.944 |    0.00    0   41.757 | 2x
+industrial25 industrial25_size    36 |  100.00    0   39.819 |    0.00    0   36.549 | 1x
+industrial25 industrial25_rotation    13 |  100.00    0   43.323 |    0.00    0   39.322 | 1x
+industrial25 industrial25_tilt    18 |  100.00    0   58.255 |    0.00    0   43.919 | 1x
+industrial25 industrial25_stress    58 |  100.00    0   20.655 |    0.00    0   40.309 | 2x
+iata25  iata25_size       36 |  100.00    0   15.018 |    0.00    0   34.814 | 2x
+iata25  iata25_rotation    20 |  100.00    0   34.680 |    0.00    0   41.123 | 1x
+iata25  iata25_tilt       17 |  100.00    0   46.175 |    0.00    0   37.124 | 1x
+iata25  iata25_stress     60 |  100.00    0   25.665 |    0.00    0   37.163 | 1x
+matrix25 matrix25_size     36 |  100.00    0    9.028 |    0.00    0   34.615 | 4x
+matrix25 matrix25_rotation    18 |  100.00    0   22.549 |    0.00    0   45.353 | 2x
+matrix25 matrix25_tilt     17 |  100.00    0   19.750 |    0.00    0   37.987 | 2x
+matrix25 matrix25_stress    57 |  100.00    0   12.639 |    0.00    0   36.138 | 3x
+datalogic25 datalogic25_size    36 |  100.00    0    8.966 |    0.00    0   34.108 | 4x
+datalogic25 datalogic25_rotation    20 |  100.00    0   19.192 |    0.00    0   41.345 | 2x
+datalogic25 datalogic25_tilt    18 |  100.00    0   19.775 |    0.00    0   35.799 | 2x
+datalogic25 datalogic25_stress    56 |  100.00    0   15.457 |    0.00    0   39.675 | 3x
+microqr microqr_size      36 |  100.00    0    4.263 |   88.89    0   30.674 | 7x
+microqr microqr_rotation    20 |  100.00    0    7.723 |   90.00    0   32.296 | 4x
+microqr microqr_tilt      18 |  100.00    0    8.308 |  100.00    0   33.567 | 4x
+microqr microqr_stress    60 |   95.00    0    9.010 |   91.67    0   32.707 | 4x
+rmqr    rmqr_size         36 |   77.78    0   12.472 |   88.89    0   34.434 | 3x
+rmqr    rmqr_rotation     20 |   90.00    0   18.714 |   90.00    0   35.845 | 2x
+rmqr    rmqr_tilt         18 |  100.00    0   22.822 |  100.00    0   35.073 | 2x
+rmqr    rmqr_stress       60 |   83.33    0    7.796 |   96.67    0   37.041 | 5x
+aztec   aztec_size        36 |   88.89    0    8.755 |   97.22    0   35.445 | 4x
+aztec   aztec_rotation    20 |   85.00    0   21.845 |  100.00    0   35.921 | 2x
+aztec   aztec_tilt        18 |   94.44    0   17.125 |  100.00    0   36.406 | 2x
+aztec   aztec_stress      60 |   76.67    0   17.849 |   91.67    0   41.758 | 2x
+pdf417  pdf417_size       36 |   94.44    0   30.363 |    0.00    0   50.610 | 2x
+pdf417  pdf417_rotation    19 |  100.00    0   39.249 |    0.00    0   50.435 | 1x
+pdf417  pdf417_tilt       18 |  100.00    0   29.897 |   11.11    0   44.520 | 1x
+pdf417  pdf417_stress     53 |   96.23    0   17.418 |    7.55    0   50.878 | 3x
+pdf417comp pdf417comp_size    36 |   91.67    0   13.545 |    8.33    0   42.740 | 3x
+pdf417comp pdf417comp_rotation    19 |   94.74    0   18.633 |    0.00    0   44.165 | 2x
+pdf417comp pdf417comp_tilt    18 |   88.89    0   21.958 |    0.00    0   43.994 | 2x
+pdf417comp pdf417comp_stress    57 |   78.95    0   17.238 |    5.26    0   46.013 | 3x
+micropdf micropdf_size     36 |   91.67    0    9.786 |   27.78    0   32.148 | 3x
+micropdf micropdf_rotation    20 |  100.00    0   21.157 |   45.00    0   38.287 | 2x
+micropdf micropdf_tilt     18 |   83.33    0   18.571 |   44.44    0   35.557 | 2x
+micropdf micropdf_stress    60 |   88.33    0    6.436 |   45.00    0   38.197 | 6x
+postnet postnet_size      36 |   83.33    0    7.295 |    0.00    0   31.900 | 4x
+postnet postnet_rotation    20 |  100.00    0   15.557 |    0.00    0   34.606 | 2x
+postnet postnet_tilt      18 |  100.00    0   11.771 |    0.00    0   33.455 | 3x
+postnet postnet_stress    60 |   91.67    0   15.865 |    0.00    0   35.682 | 2x
+planet  planet_size       36 |   69.44    0   12.359 |    0.00    0   34.766 | 3x
+planet  planet_rotation    19 |  100.00    0   26.965 |    0.00    0   38.410 | 1x
+planet  planet_tilt       18 |   94.44    0   31.238 |    0.00    0   35.430 | 1x
+planet  planet_stress     58 |   98.28    0   17.443 |    0.00    0   38.814 | 2x
+imb     imb_size          36 |   77.78    0    4.726 |    0.00    0   34.375 | 7x
+imb     imb_rotation      20 |  100.00    0    8.443 |    0.00    0   30.236 | 4x
+imb     imb_tilt          18 |  100.00    0    9.117 |    0.00    0   31.828 | 3x
+imb     imb_stress        60 |   93.33    0   11.151 |    0.00    0   35.240 | 3x
+royalmail royalmail_size    36 |   69.44    0    7.965 |    0.00    0   31.520 | 4x
+royalmail royalmail_rotation    20 |  100.00    0   11.839 |    0.00    0   31.074 | 3x
+royalmail royalmail_tilt    18 |   94.44    0   14.252 |    0.00    0   30.892 | 2x
+royalmail royalmail_stress    60 |   88.33    0    4.549 |    0.00    0   32.860 | 7x
+kix     kix_size          36 |   75.00    0    3.106 |    0.00    0   31.132 | 10x
+kix     kix_rotation      20 |  100.00    0    3.776 |    0.00    0   32.886 | 9x
+kix     kix_tilt          18 |  100.00    0    6.670 |    0.00    0   32.024 | 5x
+kix     kix_stress        60 |   95.00    0    7.002 |    0.00    0   32.608 | 5x
+japanpost japanpost_size    36 |   75.00    0    9.570 |    0.00    0   32.832 | 3x
+japanpost japanpost_rotation    20 |  100.00    0   16.008 |    0.00    0   34.485 | 2x
+japanpost japanpost_tilt    18 |  100.00    0   18.266 |    0.00    0   33.155 | 2x
+japanpost japanpost_stress    60 |   95.00    0    7.814 |    0.00    0   35.749 | 5x
+auspost auspost_size      36 |   72.22    0    3.434 |    0.00    0   29.606 | 9x
+auspost auspost_rotation    20 |  100.00    0    7.595 |    0.00    0   32.454 | 4x
+auspost auspost_tilt      18 |  100.00    0    8.806 |    0.00    0   31.969 | 4x
+auspost auspost_stress    60 |   95.00    0    4.186 |    0.00    0   31.930 | 8x
+dotcode dotcode_size      36 |   97.22    0    5.047 |    0.00    0   30.259 | 6x
+dotcode dotcode_rotation    20 |  100.00    0    5.129 |    0.00    0   31.673 | 6x
+dotcode dotcode_tilt      18 |  100.00    0    9.238 |    0.00    0   31.189 | 3x
+dotcode dotcode_stress    60 |   91.67    0    5.157 |    0.00    0   32.465 | 6x
+hanxin  hanxin_size       36 |   97.22    0    6.468 |    0.00    0   30.238 | 5x
+hanxin  hanxin_rotation    20 |   90.00    0    7.756 |    0.00    0   32.099 | 4x
+hanxin  hanxin_tilt       18 |  100.00    0   12.166 |    0.00    0   31.361 | 3x
+hanxin  hanxin_stress     60 |   91.67    0   12.201 |    0.00    0   33.863 | 3x
+maxicode maxicode_size     36 |  100.00    0   15.646 |    0.00    0   33.609 | 2x
+maxicode maxicode_rotation    20 |  100.00    0   21.909 |    0.00    0   32.163 | 1x
+maxicode maxicode_tilt     18 |  100.00    0   30.166 |    0.00    0   33.500 | 1x
+maxicode maxicode_stress    60 |   86.67    0   18.643 |    0.00    0   37.118 | 2x
+dmre    dmre_size         36 |   91.67    0    5.531 |  100.00    0   35.215 | 6x
+dmre    dmre_rotation     20 |   90.00    0   14.057 |  100.00    0   34.365 | 2x
+dmre    dmre_tilt         18 |  100.00    0   14.573 |  100.00    0   32.331 | 2x
+dmre    dmre_stress       60 |   85.00    0    6.356 |   86.67    0   34.125 | 5x
+databar databar_size      36 |  100.00    0    6.784 |   47.22    0   32.943 | 5x
+databar databar_rotation    20 |  100.00    0   11.806 |   45.00    0   36.687 | 3x
+databar databar_tilt      18 |  100.00    0   13.934 |   50.00    0   36.467 | 3x
+databar databar_stress    60 |  100.00    0   11.919 |   26.67    0   37.832 | 3x
+databar_stk databar_stk_size    36 |   13.89    0    6.884 |    0.00    0   30.810 | 4x
+databar_stk databar_stk_rotation    20 |   55.00    0    8.173 |   15.00    0   31.766 | 4x
+databar_stk databar_stk_tilt    18 |   61.11    0    7.634 |   11.11    0   31.991 | 4x
+databar_stk databar_stk_stress    60 |   45.00    0    3.663 |   10.00    0   37.398 | 10x
+databar_stkomni databar_stkomni_size    36 |  100.00    0    6.159 |   80.56    0   35.489 | 6x
+databar_stkomni databar_stkomni_rotation    20 |  100.00    0   12.232 |   75.00    0   35.100 | 3x
+databar_stkomni databar_stkomni_tilt    18 |  100.00    0   15.373 |   77.78    0   38.435 | 3x
+databar_stkomni databar_stkomni_stress    60 |  100.00    0    9.435 |   60.00    2   42.863 | 5x
+databar_ltd databar_ltd_size    36 |  100.00    0    5.179 |   19.44    0   34.816 | 7x
+databar_ltd databar_ltd_rotation    20 |  100.00    0    8.965 |   25.00    0   42.087 | 5x
+databar_ltd databar_ltd_tilt    18 |   94.44    0    8.113 |   44.44    0   31.911 | 4x
+databar_ltd databar_ltd_stress    60 |  100.00    0    8.832 |   20.00    0   35.336 | 4x
+databar_exp databar_exp_size    35 |  100.00    0   12.718 |   80.00    0   35.941 | 3x
+databar_exp databar_exp_rotation    13 |  100.00    0   11.379 |   53.85    0   35.504 | 3x
+databar_exp databar_exp_tilt    14 |   92.86    0   21.218 |   42.86    0   36.849 | 2x
+databar_exp databar_exp_stress    55 |  100.00    0    9.685 |   52.73    1   40.209 | 4x
+databar_expstk databar_expstk_size    35 |  100.00    0   11.231 |   68.57    1   38.369 | 3x
+databar_expstk databar_expstk_rotation    16 |  100.00    0   18.923 |   68.75    0   37.196 | 2x
+databar_expstk databar_expstk_tilt    17 |   94.12    0   25.208 |   76.47    0   40.874 | 2x
+databar_expstk databar_expstk_stress    53 |  100.00    0    9.578 |   54.72    7   40.667 | 4x
+pharmacode pharmacode_size    36 |  100.00    0    6.995 |    0.00    0   32.695 | 5x
+pharmacode pharmacode_rotation    20 |  100.00    0   12.098 |    0.00    0   37.198 | 3x
+pharmacode pharmacode_tilt    18 |  100.00    0   11.450 |    0.00    0   41.627 | 4x
+pharmacode pharmacode_stress    60 |  100.00    0    9.293 |    0.00    0   35.442 | 4x
+code93  TOTAL            126 |   99.21    0   13.784 |   34.13    0   39.896 | 3x
+codabar TOTAL            125 |   98.40    0   15.375 |   29.60    0   39.174 | 3x
+addon   TOTAL            121 |  100.00    0   10.435 |    0.00   63   38.241 | 4x
+msi     TOTAL            131 |  100.00    0   14.511 |    0.00    0   37.217 | 3x
+code11  TOTAL            132 |   99.24    0   18.507 |    0.00    0   38.265 | 2x
+industrial25 TOTAL            125 |  100.00    0   29.443 |    0.00    0   39.044 | 1x
+iata25  TOTAL            133 |  100.00    0   24.467 |    0.00    0   36.797 | 2x
+matrix25 TOTAL            128 |  100.00    0   13.638 |    0.00    0   35.641 | 3x
+datalogic25 TOTAL            130 |  100.00    0   14.156 |    0.00    0   36.578 | 3x
+microqr TOTAL            134 |   97.76    0    7.782 |   91.79    0   32.296 | 4x
+rmqr    TOTAL            134 |   85.07    0   13.338 |   94.03    0   35.845 | 3x
+aztec   TOTAL            134 |   83.58    0   16.034 |   95.52    0   37.316 | 2x
+pdf417  TOTAL            126 |   96.83    0   27.689 |    4.76    0   49.962 | 2x
+pdf417comp TOTAL            130 |   86.15    0   16.444 |    4.62    0   43.994 | 3x
+micropdf TOTAL            134 |   90.30    0   10.005 |   40.30    0   36.118 | 4x
+postnet TOTAL            134 |   91.79    0   11.803 |    0.00    0   33.226 | 3x
+planet  TOTAL            131 |   90.08    0   17.443 |    0.00    0   35.534 | 2x
+imb     TOTAL            134 |   91.04    0    9.297 |    0.00    0   33.822 | 4x
+royalmail TOTAL            134 |   85.82    0    8.205 |    0.00    0   31.520 | 4x
+kix     TOTAL            134 |   91.04    0    6.277 |    0.00    0   31.576 | 5x
+japanpost TOTAL            134 |   91.04    0   10.926 |    0.00    0   33.680 | 3x
+auspost TOTAL            134 |   90.30    0    4.186 |    0.00    0   31.646 | 8x
+dotcode TOTAL            134 |   95.52    0    5.080 |    0.00    0   31.189 | 6x
+hanxin  TOTAL            134 |   94.03    0   11.009 |    0.00    0   31.937 | 3x
+maxicode TOTAL            134 |   94.03    0   17.801 |    0.00    0   33.624 | 2x
+dmre    TOTAL            134 |   89.55    0    6.520 |   94.03    0   34.125 | 5x
+databar TOTAL            134 |  100.00    0   11.309 |   38.06    0   34.865 | 3x
+databar_stk TOTAL            134 |   40.30    0    6.884 |    8.21    0   31.834 | 5x
+databar_stkomni TOTAL            134 |  100.00    0    9.588 |   70.15    2   36.526 | 4x
+databar_ltd TOTAL            134 |   99.25    0    8.101 |   23.88    0   33.934 | 4x
+databar_exp TOTAL            117 |   99.15    0   11.944 |   59.83    1   37.474 | 3x
+databar_expstk TOTAL            121 |   99.17    0   11.262 |   63.64    8   38.536 | 3x
+pharmacode TOTAL            134 |  100.00    0    8.975 |    0.00    0   34.550 | 4x
+GS1 flag mismatches in databar: cuda 0 zxing 51
+GS1 flag mismatches in databar_stk: cuda 0 zxing 11
+GS1 flag mismatches in databar_stkomni: cuda 0 zxing 94
+GS1 flag mismatches in databar_ltd: cuda 0 zxing 32
+GS1 flag mismatches in databar_exp: cuda 0 zxing 70
+GS1 flag mismatches in databar_expstk: cuda 0 zxing 77
+zxing code93  P50 39.90 P95 58.03 P99 251.27 mean 49.40 ms
+zxing codabar P50 39.17 P95 63.35 P99 253.07 mean 50.61 ms
+zxing addon   P50 38.24 P95 48.13 P99 263.93 mean 47.97 ms
+zxing msi     P50 37.22 P95 47.09 P99 226.49 mean 46.00 ms
+zxing code11  P50 38.26 P95 59.74 P99 262.18 mean 49.93 ms
+zxing industrial25 P50 39.04 P95 58.52 P99 279.46 mean 50.81 ms
+zxing iata25  P50 36.80 P95 43.88 P99 247.84 mean 46.74 ms
+zxing matrix25 P50 35.64 P95 55.50 P99 263.67 mean 47.82 ms
+zxing datalogic25 P50 36.58 P95 59.18 P99 229.21 mean 46.34 ms
+zxing microqr P50 32.30 P95 45.67 P99 261.79 mean 42.67 ms
+zxing rmqr    P50 35.85 P95 54.54 P99 265.82 mean 46.34 ms
+zxing aztec   P50 37.32 P95 53.99 P99 267.60 mean 48.43 ms
+zxing pdf417  P50 49.96 P95 83.22 P99 236.98 mean 57.91 ms
+zxing pdf417comp P50 43.99 P95 70.29 P99 231.24 mean 54.07 ms
+zxing micropdf P50 36.12 P95 57.57 P99 297.18 mean 47.10 ms
+zxing postnet P50 33.23 P95 70.91 P99 274.64 mean 45.46 ms
+zxing planet  P50 35.53 P95 52.13 P99 263.13 mean 47.23 ms
+zxing imb     P50 33.82 P95 78.47 P99 262.88 mean 44.47 ms
+zxing royalmail P50 31.52 P95 42.21 P99 250.29 mean 41.84 ms
+zxing kix     P50 31.58 P95 65.48 P99 290.34 mean 42.95 ms
+zxing japanpost P50 33.68 P95 61.01 P99 271.86 mean 45.63 ms
+zxing auspost P50 31.65 P95 45.31 P99 274.58 mean 41.90 ms
+zxing dotcode P50 31.19 P95 44.79 P99 307.60 mean 43.26 ms
+zxing hanxin  P50 31.94 P95 49.02 P99 277.28 mean 43.88 ms
+zxing maxicode P50 33.62 P95 64.73 P99 286.13 mean 46.25 ms
+zxing dmre    P50 34.12 P95 61.36 P99 268.82 mean 45.90 ms
+zxing databar P50 34.86 P95 53.28 P99 316.68 mean 47.52 ms
+zxing databar_stk P50 31.83 P95 53.84 P99 299.13 mean 44.76 ms
+zxing databar_stkomni P50 36.53 P95 65.44 P99 277.93 mean 48.93 ms
+zxing databar_ltd P50 33.93 P95 46.74 P99 275.60 mean 46.40 ms
+zxing databar_exp P50 37.47 P95 65.22 P99 246.67 mean 47.17 ms
+zxing databar_expstk P50 38.54 P95 52.34 P99 231.19 mean 48.01 ms
+zxing pharmacode P50 34.55 P95 66.34 P99 267.79 mean 48.35 ms

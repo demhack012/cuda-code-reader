@@ -1,9 +1,9 @@
 # CUDA code reader
 
-Finds and decodes GS1 DataMatrix (ISO/IEC 16022 ECC 200), QR and linear barcodes in 8-bit gray camera frames on an
-NVIDIA GPU, all types in one pass.
+Finds and decodes DataMatrix, QR, linear and many other code types in 8-bit gray camera frames on an NVIDIA GPU, all
+in one pass.
 Written in CUDA and C++20 for 2.4 MP images (2048x1200 and 1936x1216). A frame with 1-10 codes typically takes
-about 0.5 ms on a laptop RTX 2050 with every type switched on, including the transfer to the GPU.
+about 0.55 ms (median) on a laptop RTX 2050 with the default types on, including the transfer to the GPU.
 
 - **DataMatrix** (all 30 ECC 200 sizes and the 18 rectangles of DMRE) and **QR** (versions 1-40, all correction levels), both with GS1.
 - **PDF417** (also compact) and **MicroPDF417**.
@@ -35,42 +35,71 @@ settings the three CUDA percentages came out the same.
 | Industrial stress (shadow, glare, dot-peen, noise, damage) | 625 | **98.24 %** | 79.20 % | 0 |
 | Extra (2.5 px modules, 35° tilt, 50 codes) | 256 | **100 %** | 98.83 % | 0 |
 
-**All types on**, 316 synthetic frames with 1,086 codes, generated after the last change to the code:
+**QR and linear codes**, 316 synthetic frames with 1,086 codes, default types on:
 
 | Test set | Codes | This project | zxing-cpp | False reads (ours / zxing-cpp) |
 |---|---|---|---|---|
 | QR: size, scale, rotation, tilt, GS1, mirrored | 265 | **100 %** | 100 % | 0 / 0 |
 | Linear, most at random angles | 335 | **100 %** | 51.94 % | 0 / 19 |
 | QR, linear and DataMatrix mixed, 1-20 per frame | 146 | **100 %** | 80.82 % | 0 / 1 |
-| Stress on QR and linear codes | 340 | **98.82 %** | 61.47 % | 0 / 13 |
-| Text, noise, checkerboards, packaging, Aztec, PDF417 | 0 | n/a | n/a | 0 / 0 |
+| Stress on QR and linear codes | 340 | **98.53 %** | 61.47 % | 0 / 13 |
 
 zxing-cpp looks for linear codes only along rows and columns of the image, so random angles explain most of its misses.
 This is not a comparison for upright codes.
 
-**Time per frame, all types on**, image in pinned host memory, three runs of 400 iterations, both image sizes:
+**All other types**, 1,419 synthetic frames with 4,322 codes made with Zint from a new seed. Every set has sizes from 2 or
+2.5 px per module up, free rotation, tilt up to 20°, blur, noise, shadow, glare, low contrast and inverse printing. There
+was **no false read** in any of them (zxing-cpp: 74, of which 63 are EAN codes whose add-on it does not return by default).
+
+| Type | This project | zxing-cpp | Type | This project | zxing-cpp |
+|---|---|---|---|---|---|
+| Code 93 | 99.21 % | 34.13 % | Micro QR | 97.76 % | 91.79 % |
+| Codabar | 98.40 % | 29.60 % | rMQR | 85.07 % | **94.03 %** |
+| EAN/UPC with add-on | 100 % | see above | Aztec | 83.58 % | **95.52 %** |
+| MSI | 100 % | - | PDF417 | 96.83 % | 4.76 % |
+| Code 11 | 99.24 % | - | Compact PDF417 | 86.15 % | 4.62 % |
+| 2 of 5 (four kinds) | 100 % | - | MicroPDF417 | 90.30 % | 40.30 % |
+| Pharmacode | 100 % | - | DMRE | 89.55 % | **94.03 %** |
+| DataBar Omnidirectional | 100 % | 38.06 % | POSTNET / PLANET | 91.79 / 90.08 % | - |
+| DataBar Stacked | **40.30 %** | 8.21 % | Intelligent Mail | 91.04 % | - |
+| DataBar Stacked Omni | 100 % | 70.15 % | Royal Mail / KIX | 85.82 / 91.04 % | - |
+| DataBar Limited | 99.25 % | 23.88 % | Japan / Australia Post | 91.04 / 90.30 % | - |
+| DataBar Expanded | 99.15 % | 59.83 % | DotCode | 95.52 % | - |
+| DataBar Exp. Stacked | 99.17 % | 63.64 % | Han Xin / MaxiCode | 94.03 / 94.03 % | - / 0 % |
+
+"-": zxing-cpp 3.2.2 has no reader for the type. Its MaxiCode reader is made for upright symbols that fill the image. This
+run had every type switched on, also those that are off by default.
+
+**Time per frame, default types on**, image in pinned host memory, three runs of 400 iterations, both image sizes:
 
 | Frames | P50 | P95 |
 |---|---|---|
-| 1-10 codes | 0.47-0.51 ms | 0.60-0.80 ms |
-| 20 codes | 0.65-0.70 ms | 0.76-0.85 ms |
-| Clutter without a code | 1.38-1.66 ms | **2.20-3.15 ms** |
-| Worst clutter frame | 2.70-3.12 ms | **2.84-3.34 ms** |
+| 1-10 codes | 0.55-0.58 ms | **1.04-1.15 ms** |
+| 20 codes | 0.94-1.06 ms | **1.10-1.34 ms** |
+| Clutter without a code | 2.06-2.23 ms | **3.74-4.81 ms** |
+| Worst clutter frame | 3.47-3.71 ms | **3.70-4.21 ms** |
 
-Other programs on the machine move the P95: one further run gave 1.42 ms for 20 codes. With recovery off, code-free
-clutter took 0.97-0.98 ms (P50) and 1.48-1.81 ms (P95). Throughput with two overlapping frames was at least 2,500 FPS.
+Every type costs time, so switch off what you do not need. P95 (first row: three runs, others: one):
 
-**Time per frame, DataMatrix only**, P95 of 1,000 iterations, slower of the two image sizes:
-
-| Frames | Recovery on (default) | Recovery off (worst of 3 runs) |
+| Types on | 1-10 codes | 20 codes |
 |---|---|---|
-| 1-10 codes | 0.57 ms | 0.66 ms |
-| 20 codes | 0.69 ms | 0.79 ms |
-| Industrial stress | 0.75 ms | 0.85 ms |
-| Worst clutter frame, no code | **4.88 ms** | 0.90 ms |
+| Default types | 1.04-1.15 ms | 1.10-1.34 ms |
+| Default without PDF417 and MicroPDF417 | 0.69-0.93 ms | 0.87-0.88 ms |
+| Also without Micro QR, rMQR and Aztec | 0.69-0.93 ms | 0.87-0.92 ms |
 
-The first three rows differ by normal variation between runs. Throughput with two overlapping frames is above
-2,700 FPS.
+Throughput with two overlapping frames was at least 2,270 FPS. The types that are off by default take several milliseconds
+more when all of them are switched on.
+
+**Time per frame, DataMatrix only**, P95, slower of the two image sizes:
+
+| Frames | Recovery on (default), one run | Recovery off (worst of 3 runs) |
+|---|---|---|
+| 1-10 codes | 0.64 ms | 0.67 ms |
+| 20 codes | 0.80 ms | 0.81 ms |
+| Industrial stress | 0.89 ms | 0.82 ms |
+| Worst clutter frame, no code | **4.97 ms** | 0.87 ms |
+
+The first three rows differ by normal variation between runs.
 
 **Real photos.** Six phone photos of cartons, scaled to at most 2048x1200: 6 of 6 read in 500 of 500 runs each
 (zxing-cpp: 1 of 6). They show three different codes, one of them with a smeared finder bar, so this is a small
@@ -80,9 +109,12 @@ sample. The photos are not in the repository, and their payloads are removed fro
 
 ## Limits
 
-- **Code-free clutter takes longer than 1 ms** with all types on, or with recovery on. DataMatrix alone with
+- **One frame in twenty takes longer than 1 ms** with the default types on, and most frames without any code do. The
+  tables above show what fewer types save.
+- **Code-free clutter takes longer than 1 ms** with the default types on, or with recovery on. DataMatrix alone with
   `setRecovery(0)` stays below 1 ms.
-- **QR and linear codes were only tested on synthetic images**, not on real photos yet.
+- **Every type except DataMatrix was only tested on synthetic images**, not on real photos yet.
+- **Aztec, rMQR and DMRE are read less often than by zxing-cpp.** Aztec misses about one code in six, some of them undamaged.
 - EAN, UPC, Code 39 and ITF have weak or no checks of their own, so they need two scan lines that agree (UPC-E: three).
   Scan lines are about 14 px apart, so very low bars can be missed (not measured). Aztec runes are
   not read, nor are Codabar codes with fewer than three characters between start and stop.

@@ -27,7 +27,7 @@ Real product codes can contain serial numbers. Share only images you are allowed
    ```powershell
    .\build\test_pyramid.exe
    ```
-3. If the change can affect reads or speed, run the benchmarks before and after it. Section 9 of
+3. If the change can affect reads or speed, run the benchmarks before and after it. Section 10 of
    [REPORT.md](REPORT.md) shows how to create the test images (about 900 MB per set).
 
    ```powershell
@@ -36,7 +36,9 @@ Real product codes can contain serial numbers. Share only images you are allowed
    ```powershell
    .\build\benchmark_24mp.exe --data data\dev --engine cuda --latency --iters 1000
    ```
-   For QR and linear codes, create `data\mdev` as in section 9 of the report and add `--formats all`.
+   For QR and linear codes, create `data\mdev` as in section 10 of the report and add `--formats all`. The
+   other types have their own generator, `tests\generate_more_dataset.py --kinds aztec,pdf417`; use `--formats every` with it.
+   Test symbols come from Zint (`build\zintref.dll`), never from code of this project.
 4. Open a pull request with both results and the GPU used.
 
 ## Rules the project depends on

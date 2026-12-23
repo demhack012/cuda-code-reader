@@ -1,6 +1,6 @@
 """Checks every read on the frames without DataMatrix codes against what was really drawn there. These frames hold QR and
 linear codes as clutter, whose contents are not in the manifest, so the frames are generated again from their seed.
-usage: verify_other_codes.py <corpus>:<seed> ...   (needs <corpus>/other.txt, see REPORT.md section 9)"""
+usage: verify_other_codes.py <corpus>:<seed> ...   (needs <corpus>/other.txt, see REPORT.md section 10)"""
 import json, sys, os, shutil, collections, tempfile, numpy as np
 from multiprocessing import Pool
 import generate_24mp_dataset as g, zxingcpp

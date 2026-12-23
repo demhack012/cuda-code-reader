@@ -242,7 +242,39 @@ and the CPU decodes linear and QR codes while the DataMatrix branch is still run
 
 **Not tested:** real photos of QR and linear codes.
 
-## 9. Reproduce
+## 9. Addendum: the other code types
+
+Section 8 describes the state before these types were added; its latency figures no longer hold with the default types.
+
+| Types | How they are found | Default |
+|---|---|---|
+| Code 93, Codabar, EAN/UPC add-ons, DataBar | same scan lines as the other linear codes | on |
+| MSI, Code 11, 2 of 5, Pharmacode | same scan lines | off: weak checks |
+| DMRE | DataMatrix search with 18 more sizes | on |
+| Micro QR, rMQR, Aztec | one target, format information beside it, grid grown outwards on the GPU | on |
+| PDF417, MicroPDF417 | dense scan lines along the rows, rows voted together on the CPU | on |
+| Postal codes | evenly spaced bars on scan lines, bar ends measured in the image on the CPU | off: rarely needed |
+| MaxiCode, Han Xin | target or corners on the GPU, modules read on the CPU | off: rarely needed |
+| DotCode | isolated dots on the GPU, grid grown between them on the CPU | off: rarely needed |
+
+**Accuracy** (`results/all_types_accuracy.txt`; default types only: `results/all_types_accuracy_default.txt`). `data/fresh`,
+seed 909, was not used for tuning (that was seed 21); one speed change to the PDF417 search came after it was generated. Symbols come from Zint, not from code in
+this project. The README has the table. False reads: 0 of 4,322 codes. In the clutter frames of the three DataMatrix corpora
+all 1,180 reads match what was drawn. With the types that are off by default switched on, 2 of about 1,180 reads were wrong,
+both Pharmacodes seen in striped packaging patterns; that type has no check at all.
+
+**Ideal symbols** (`tests/test_unit_codes.cpp`) of all types decode without a failure, among them every Han Xin version,
+all rMQR sizes and all five MaxiCode modes.
+
+**Latency** (`results/all_types_latency_*.txt`), default types, host input, P95: 1.04-1.15 ms with 1-10 codes and
+1.10-1.34 ms with 20 codes. **Both miss the 1 ms gate** by a little; the medians are 0.55-0.58 and 0.94-1.06 ms. Without
+PDF417 and MicroPDF417 both are below 1 ms. Clutter without codes fails clearly, as before. DataMatrix alone with recovery
+off still passes every gate.
+
+**Weak points:** Aztec, rMQR and DMRE are read less often than by zxing-cpp. DataBar Stacked needs 5 px per module.
+None of these types was tested on real photos.
+
+## 10. Reproduce
 
 Requires VS 2022 Build Tools, CUDA 12.8 and Python 3. Run in the project folder.
 
@@ -300,6 +332,15 @@ QR and linear codes:
 ```
 ```powershell
 .venv\Scripts\python tests\verify_other_codes.py data\final:4242
+```
+
+All other types (`--formats every` includes those that are off by default):
+
+```powershell
+.venv\Scripts\python tests\generate_more_dataset.py --out data\fresh --seed 909
+```
+```powershell
+.\build\benchmark_24mp.exe --data data\fresh --engine both --formats every --accuracy
 ```
 
 Run latency tests with nothing else using the machine. Seeds 1 and 777 recreate the other two corpora;

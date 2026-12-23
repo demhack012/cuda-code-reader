@@ -1,0 +1,45 @@
+
+Latency in us, 400 iterations after 100 warm-up runs, steady_clock
+image      frames                 input      mean     P50     P95     P99
+2048x1200  typical (1-10 codes)   device      481     376     855    1234  FAIL
+2048x1200  typical (1-10 codes)   host        652     555    1072    1480  FAIL
+2048x1200  typical (1-10 codes)    (CPU)      105      29     477     911
+    of which P50/P95: QR 4/24 | linear 15/444 | recovery pass 0/0
+    note: 4 of 500 runs found a different number of codes through the two inputs (atomic append order)
+    CUDA events P50/P95: H2D 218/363 | 1a pyramid 94/164 | 1b seeds+tensor 70/83 | 2a refine seeds 14/60 | 2b grow edges 54/89 | 2c dedup 17/134 | 2d corners 26/125 | 2e clock sides 27/155 | 3a size 30/111 | 3b fit+sample 39/106 | 4a scan seeds 25/122 | 4b scan lines 51/135 | 4c signal 5/121 | 4d dense lines 110/357 | 4e signal 27/133 | 5a finders 43/144 | 5b groups 39/207 | 5c QR fit+sample 71/135 | 5d single targets 89/380 | 5e signal 5/126 | GPU sum 893/2165
+2048x1200  20 codes               device      810     800    1007    1658  FAIL
+2048x1200  20 codes               host        966     969    1201    1838  FAIL
+2048x1200  20 codes                (CPU)      303     308     590    1248
+    of which P50/P95: QR 19/48 | linear 268/512 | recovery pass 0/0
+    CUDA events P50/P95: H2D 205/247 | 1a pyramid 78/102 | 1b seeds+tensor 72/72 | 2a refine seeds 27/28 | 2b grow edges 71/74 | 2c dedup 18/19 | 2d corners 29/31 | 2e clock sides 66/67 | 3a size 60/65 | 3b fit+sample 47/51 | 4a scan seeds 26/28 | 4b scan lines 92/100 | 4c signal 5/5 | 4d dense lines 164/189 | 4e signal 6/7 | 5a finders 60/66 | 5b groups 45/46 | 5c QR fit+sample 74/75 | 5d single targets 136/143 | 5e signal 4/5 | GPU sum 1064/1121
+2048x1200  clutter, 0 codes       device     2272    2056    4406    7004  FAIL
+2048x1200  clutter, 0 codes       host       2492    2225    4751    8115  FAIL
+2048x1200  clutter, 0 codes        (CPU)     1211     891    3870    6500
+    of which P50/P95: QR 0/254 | linear 261/3320 | recovery pass 434/806
+    note: 35 of 500 runs found a different number of codes through the two inputs (atomic append order)
+    CUDA events P50/P95: H2D 214/336 | 1a pyramid 80/131 | 1b seeds+tensor 80/83 | 2a refine seeds 85/152 | 2b grow edges 90/179 | 2c dedup 19/24 | 2d corners 24/53 | 2e clock sides 24/82 | 3a size 18/61 | 3b fit+sample 29/79 | 4a scan seeds 25/127 | 4b scan lines 112/209 | 4c signal 5/47 | 4d dense lines 221/460 | 4e signal 6/61 | 5a finders 163/407 | 5b groups 71/395 | 5c QR fit+sample 16/146 | 5d single targets 305/1049 | 5e signal 5/6 | GPU sum 1839/2556
+2048x1200  worst clutter frame: 0296_neg_checker.gray
+2048x1200  worst clutter frame    device     3576    3547    3963    4171  FAIL
+2048x1200  worst clutter frame    host       3770    3712    4205    4568  FAIL
+2048x1200 double-buffered throughput incl. upload: 2279 FPS  PASS
+1936x1216  typical (1-10 codes)   device      467     391     921    1194  FAIL
+1936x1216  typical (1-10 codes)   host        646     555    1146    1546  FAIL
+1936x1216  typical (1-10 codes)    (CPU)      128      35     613     804
+    of which P50/P95: QR 8/30 | linear 18/578 | recovery pass 0/0
+    CUDA events P50/P95: H2D 206/242 | 1a pyramid 85/103 | 1b seeds+tensor 68/69 | 2a refine seeds 13/20 | 2b grow edges 48/61 | 2c dedup 16/18 | 2d corners 26/29 | 2e clock sides 26/46 | 3a size 22/37 | 3b fit+sample 39/43 | 4a scan seeds 23/25 | 4b scan lines 40/73 | 4c signal 4/24 | 4d dense lines 42/138 | 4e signal 7/50 | 5a finders 37/77 | 5b groups 35/51 | 5c QR fit+sample 72/74 | 5d single targets 72/111 | 5e signal 4/5 | GPU sum 677/925
+1936x1216  20 codes               device      799     901    1148    2025  FAIL
+1936x1216  20 codes               host        951    1052    1285    2189  FAIL
+1936x1216  20 codes                (CPU)      355     379     727    1600
+    of which P50/P95: QR 13/40 | linear 352/645 | recovery pass 0/0
+    CUDA events P50/P95: H2D 209/330 | 1a pyramid 82/121 | 1b seeds+tensor 70/71 | 2a refine seeds 24/25 | 2b grow edges 63/68 | 2c dedup 18/19 | 2d corners 30/45 | 2e clock sides 66/112 | 3a size 63/67 | 3b fit+sample 45/53 | 4a scan seeds 26/105 | 4b scan lines 93/121 | 4c signal 5/5 | 4d dense lines 153/198 | 4e signal 6/37 | 5a finders 57/122 | 5b groups 45/101 | 5c QR fit+sample 73/121 | 5d single targets 114/119 | 5e signal 4/40 | GPU sum 1032/1500
+1936x1216  clutter, 0 codes       device     2037    1891    3500    5978  FAIL
+1936x1216  clutter, 0 codes       host       2226    2061    3737    5106  FAIL
+1936x1216  clutter, 0 codes        (CPU)     1024     806    2475    5262
+    of which P50/P95: QR 0/254 | linear 171/2015 | recovery pass 368/838
+    note: 34 of 500 runs found a different number of codes through the two inputs (atomic append order)
+    CUDA events P50/P95: H2D 236/342 | 1a pyramid 83/119 | 1b seeds+tensor 79/82 | 2a refine seeds 81/113 | 2b grow edges 87/196 | 2c dedup 19/27 | 2d corners 24/50 | 2e clock sides 24/195 | 3a size 25/92 | 3b fit+sample 30/78 | 4a scan seeds 25/100 | 4b scan lines 105/224 | 4c signal 5/52 | 4d dense lines 111/479 | 4e signal 6/61 | 5a finders 154/369 | 5b groups 48/415 | 5c QR fit+sample 19/130 | 5d single targets 369/991 | 5e signal 5/7 | GPU sum 1634/2395
+1936x1216  worst clutter frame: 0293_neg_checker.gray
+1936x1216  worst clutter frame    device     3418    3375    3756    4082  FAIL
+1936x1216  worst clutter frame    host       3581    3527    3997    4252  FAIL
+1936x1216 double-buffered throughput incl. upload: 2479 FPS  PASS
+latency gates: FAIL
