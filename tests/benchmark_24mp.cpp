@@ -72,7 +72,7 @@ static std::vector<Det> runZxing(const uint8_t* img, int w, int h) {
         ZXing::BarcodeFormats f; const bool all = g_formats == "all" || g_formats == "every"; std::vector<F> v;
         if (all || g_formats == "dm") v.push_back(F::DataMatrix);
         if (all || g_formats == "qr") v.push_back(F::QRCode);
-        if (all || g_formats == "linear") for (F x : {F::Code128, F::EAN13, F::EAN8, F::UPCE, F::Code39, F::ITF, F::Code93, F::Codabar}) v.push_back(x);
+        if (all || g_formats == "linear") for (F x : {F::Code128, F::EAN13, F::EAN8, F::UPCE, F::Code39, F::ITF, F::Code93, F::Codabar, F::DataBar, F::DataBarLtd, F::DataBarExp}) v.push_back(x);
         return ZXing::ReaderOptions().formats(ZXing::BarcodeFormats(std::move(v)));
     }();
     std::vector<Det> v;

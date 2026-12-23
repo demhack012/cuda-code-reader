@@ -1,6 +1,7 @@
 // Buffers, texture binding, CUDA graph capture, streaming slots and host-side decoding.
 #include "cuda_code_reader.h"
 #include "kernels/common.cuh"
+#include "databar.h"
 #include "linear_decoder.h"
 #include "qr_decoder.h"
 
@@ -29,7 +30,7 @@ const Stage kMatrix[] = {{"2a refine seeds", launchRefine},
 
 const Stage kLinear[] = {{"4a scan seeds", launchScanSeeds}, {"4b scan lines", launchScans}, {"4c signal", launchScansDone}};
 const Stage kQr[] = {{"5a finders", launchFinders}, {"5b groups", launchQrGroup}, {"5c QR fit+sample", launchQrFit}, {"5d signal", launchQrDone}};
-constexpr unsigned kDmBit = dm::formatBit(dm::Format::DataMatrix), kQrBit = dm::formatBit(dm::Format::QRCode), kLinearBits = dm::kLinearFormats;
+constexpr unsigned kDmBit = dm::formatBit(dm::Format::DataMatrix), kQrBit = dm::formatBit(dm::Format::QRCode), kLinearBits = dm::kLinearFormats, kPairBits = dm::formatBit(dm::Format::DataBar) | dm::formatBit(dm::Format::DataBarExpanded);
 
 // Second pass over the edges already on the device, only for frames with too few codes.
 const Stage kRecovery[] = {{"R arms", launchArms}, {"R size", launchArmSize}, {"R fit+sample", launchFit}};
@@ -99,7 +100,7 @@ struct PipelineContext::Impl {
     }
     unsigned formats = kDefaultFormats;
     std::vector<Stage> stages;
-    std::vector<LinearRead> reads;
+    std::vector<LinearRead> reads; std::vector<dm::PairSeen> pairs;  // pairs: pieces of DataBar symbols
     std::vector<ScanOut> scanCopy; std::vector<uint16_t> edgeCopy;
     void selectStages();
     void capture(Slot& s);
@@ -193,7 +194,7 @@ void PipelineContext::Impl::run(Slot& s, bool host) {
 
 void PipelineContext::Impl::capture(Slot& s) {
     releaseGraphs(s);
-    s.P.minScanEdges = formats & dm::formatBit(dm::Format::Pharmacode) ? 12 : 24;
+    s.P.minScanEdges = formats & dm::formatBit(dm::Format::Pharmacode) ? 12 : formats & kPairBits ? 16 : 24;
     for (int k = 0; k < 3; ++k) {
         CU(cudaStreamBeginCapture(s.stream, cudaStreamCaptureModeThreadLocal));
         if (k < 2) run(s, k == 1); else for (const Stage& st : kRecovery) st.run(s.P, s.stream);
@@ -345,7 +346,7 @@ void PipelineContext::Impl::decodeQrCodes(Slot& s) {
 
 void PipelineContext::Impl::decodeLinearCodes(Slot& s) {
     if (!(formats & kLinearBits)) return;
-    reads.clear();
+    reads.clear(); pairs.clear();
     float e[kMaxScanEdges]; dm::LinearResult r[4];
     // Freshly written by the GPU, so nothing is cached: one block copy is much faster than scattered reads.
     const int ns = std::min(s.cnt->scans, kMaxScans); int ne = 0;
@@ -374,6 +375,14 @@ void PipelineContext::Impl::decodeLinearCodes(Slot& s) {
         }
         if (known) continue;
         for (int k = 0; k < o.n; ++k) e[k] = E[k];
+        if (formats & kPairBits) {
+            dm::BarPair p[64]; const int n = dm::findBarPairs(e, o.n, o.firstDark != 0, p, 64);
+            for (int j = 0; j < n; ++j) {
+                if (pairs.size() >= 4000) break;
+                const float a = e[p[j].first], b = e[p[j].last], c = .5f * (a + b), f = (b > a ? 1.f : -1.f) / L;
+                dm::addBarPair(pairs, {p[j], o.ox + o.dx * c, o.oy + o.dy * c, o.dx * f, o.dy * f, std::fabs(b - a) * L, p[j].module * L, 0, 0, 1});
+            }
+        }
         {
             const int n = dm::decodeLinear(e, o.n, o.firstDark != 0, formats, r, 4, o.dx > .02f * L || (o.dx > -.02f * L && o.dy > 0));
             for (int j = 0; j < n; ++j) {
@@ -392,6 +401,12 @@ void PipelineContext::Impl::decodeLinearCodes(Slot& s) {
                 if (!merged) reads.push_back(q);
             }
         }
+    }
+    for (dm::DataBarResult b; !pairs.empty() && dm::assembleDataBar(pairs, formats, b);) {
+        if (covered(b.quad)) continue;
+        Detection d; std::memcpy(d.quad, b.quad, sizeof d.quad); std::memcpy(d.message.payload, b.r.text, b.r.len);
+        d.message.payloadLen = b.r.len; d.message.format = b.r.format; d.message.isGs1 = true; d.rows = 1; d.cols = 0; d.inverse = b.r.inverse; d.mirrored = false; d.finder = 1;
+        result->codes.push_back(d);
     }
     std::sort(reads.begin(), reads.end(), [](const LinearRead& a, const LinearRead& b) { const bool wa = dm::kWeakFormats & dm::formatBit(a.r.format), wb = dm::kWeakFormats & dm::formatBit(b.r.format); if (wa != wb) return wb; return a.votes != b.votes ? a.votes > b.votes : a.len > b.len; });
     auto enough = [](const LinearRead& t) {

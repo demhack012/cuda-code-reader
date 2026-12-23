@@ -1,4 +1,5 @@
 #include "linear_decoder.h"
+#include "databar.h"
 
 #include <algorithm>
 #include <cmath>
@@ -44,7 +45,7 @@ template <int len, int count> struct Columns {
     template <class T> explicit Columns(const T& p) { for (int i = 0; i < len; ++i) for (int k = 0; k < count; ++k) c[i][k] = float(p[k][i] - '0'); }
 };
 // Best pattern for `len` elements that add up to `mods` modules. gain: extra width of dark elements.
-template <int len, int count> int nearest(const float* w, bool dark, float gain, int mods, const Columns<len, count>& t, int from, int to, float& err) {
+template <int len, int count> int nearest(const float* w, bool dark, float gain, int mods, const Columns<len, count>& t, int from, int to, float& err, float* margin = nullptr) {
     float s = 0, v[len]; alignas(32) float e[(count + 3) & ~3];
     for (int i = 0; i < len; ++i) { v[i] = w[i] + ((i & 1) != int(dark) ? -gain : gain); s += v[i]; }
     const float k = mods / s; constexpr int kBlocks = (count + 3) / 4;
@@ -55,6 +56,7 @@ template <int len, int count> int nearest(const float* w, bool dark, float gain,
     }
     int best = -1; err = kMaxErr;
     for (int p = from; p < to; ++p) if (e[p] < err) { err = e[p]; best = p; }
+    if (margin) { *margin = 9; for (int p = from; p < to; ++p) if (p != best) *margin = std::min(*margin, e[p] - err); }  // to the second best
     return best;
 }
 float sum(const float* w, int n) { float s = 0; for (int i = 0; i < n; ++i) s += w[i]; return s; }
@@ -134,7 +136,8 @@ bool ean(const Line& L, int k, unsigned formats, LinearResult& r) {
     auto guard = [&](const float* g, int n, float mod) { for (int i = 0; i + 1 < n; ++i) if (std::fabs(g[i] + g[i + 1] - 2 * mod) > .8f * mod) return false; return true; };
     auto digit = [&](const float* v, bool dark, float g, bool& G, float& worst) {
         static const auto LG = [] { char p[20][5]; for (int i = 0; i < 10; ++i) for (int j = 0; j < 4; ++j) { p[i][j] = kEan[i][j]; p[10 + i][j] = kEan[i][3 - j]; } return Columns<4, 20>(p); }();
-        float e; const int d = nearest(v, dark, g, 7, LG, 0, dark ? 10 : 20, e);
+        float e, clear; const int d = nearest(v, dark, g, 7, LG, 0, dark ? 10 : 20, e, &clear);
+        if (clear < .5f) return -1;  // 1 and 7, or 2 and 8, differ little
         worst = std::max(worst, e); G = d >= 10; return d < 0 ? -1 : d % 10;
     };
     if (!similar(w[0] + w[1], w[1] + w[2], .35f)) return false;  // guard 1:1:1
@@ -449,6 +452,22 @@ int decodeLinear(const float* edges, int n, bool firstDark, unsigned formats, Li
         }
     }
     if (n < 26) return found;
+    if ((formats & formatBit(Format::DataBarLimited)) && n >= 46) {  // no quiet zone on the left, so every place is tried
+        static thread_local float v[kMaxEdges]; const int e = n - 1;
+        for (int dir = 0; dir < 2 && found < maxOut; ++dir) {
+            auto at = [&](int i) { return dir ? -edges[e - i] : edges[i]; };
+            for (int i = 0; i < e; ++i) v[i] = at(i + 1) - at(i);
+            for (int k = 0; k + 45 <= e; ++k) {
+                const float l = at(k + 15) - at(k + 1), r = at(k + 43) - at(k + 29);
+                if (std::fabs(l - r) > .1f * l || std::fabs((at(k + 29) - at(k + 15)) * 26 - l * 18) > 2.f * l) continue;
+                LimitedScan q; if (!decodeDataBarLimited(v, e, k, q)) continue;
+                LinearResult& t = out[found++]; t.addOn[0] = 0; t.format = Format::DataBarLimited; t.gs1 = true; t.len = 16; std::memcpy(t.text, q.text, 16); t.error = 0;
+                t.inverse = (((dir ? e - 1 - k : k) & 1) == 0) != firstDark; t.first = dir ? e - q.last : q.first; t.last = dir ? e - q.first : q.last;
+                break;
+            }
+        }
+        if (found) return found;
+    }
     const unsigned retail = formatBit(Format::EAN13) | formatBit(Format::EAN8) | formatBit(Format::UPCE);
     // Every code starts after a quiet zone wider than any of its own elements, and has at least 25 of them. Most lines
     // over text or other clutter have no such place, so this is checked before anything else, for all places at once.

@@ -26,6 +26,21 @@ def addon(rng):
     m, _ = z.encode(s, t + "+" + a); k = sum(int(c) * (3 if i % 2 == 0 else 1) for i, c in enumerate(reversed(t)))
     full = ("0" if s == 34 else "") + t + str(-k % 10)
     return np.repeat(m[:1], int(rng.integers(25, 50)), 0), (full + " " + a).encode(), False
+def rows(m, h, free):
+    """Rows of a stacked symbol drawn with their heights in modules; `free` for rows without a fixed height."""
+    return np.concatenate([np.repeat(r[None], max(1, round(v or free)), 0) for r, v in zip(m, h)])
+def databar(sym, kind, free):
+    def draw(rng):
+        g14 = g.gtin14(rng); date = f"{rng.integers(26, 40):02d}{rng.integers(1, 13):02d}{rng.integers(1, 29):02d}"
+        if kind != "exp":
+            t = (str(rng.integers(0, 2)) if kind == "ltd" else g14[0]) + g14[1:13]; m, h = z.encode(sym, t)
+            t += str(-sum(int(c) * (3 if i % 2 == 0 else 1) for i, c in enumerate(t)) % 10); want = "01" + t
+        else:
+            lot = g.rtext(rng, int(rng.integers(2, 8)), AN); s = [("01", g14), ("17", date), ("10", lot)][:int(rng.integers(1, 4))] if rng.integers(3) else [("01", "9" + g14[1:13]), ("3103", f"{rng.integers(1000, 30000):06d}")]
+            if s[0][1][0] == "9" and len(s[0][1]) == 13: t = s[0][1]; s[0] = ("01", t + str(-sum(int(c) * (3 if i % 2 == 0 else 1) for i, c in enumerate(t)) % 10))
+            m, h = z.encode(sym, "".join(f"[{a}]{v}" for a, v in s), mode=2, o2=int(rng.integers(1, 4)) if sym == 81 else 0); want = "".join(a + v for a, v in s)
+        return rows(m, h, free), want.encode(), True
+    return draw
 T = lambda rng, a, b, cs: g.rtext(rng, int(rng.integers(a, b)), cs)
 # name: (draw(rng) -> module matrix, payload bytes, gs1 flag; quiet zone; largest module size)
 KINDS = {
@@ -38,6 +53,12 @@ KINDS = {
     "iata25": (bars(4, lambda r: T(r, 6, 10, DIG)), 10, 4.),
     "matrix25": (bars(2, lambda r: T(r, 6, 12, DIG)), 10, 4.5),
     "datalogic25": (bars(6, lambda r: T(r, 6, 12, DIG)), 10, 4.5),
+    "databar": (databar(29, "omni", 33), 4, 6.),
+    "databar_stk": (databar(79, "omni", 33), 4, 6.),
+    "databar_stkomni": (databar(80, "omni", 33), 4, 6.),
+    "databar_ltd": (databar(30, "ltd", 14), 5, 6.),
+    "databar_exp": (databar(31, "exp", 34), 4, 5.),
+    "databar_expstk": (databar(81, "exp", 34), 4, 5.),
     "pharmacode": (bars(51, lambda r: str(r.integers(64, 131071))), 10, 6.),
 }
 base_symbol = g.make_symbol

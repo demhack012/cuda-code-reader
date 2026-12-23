@@ -8,6 +8,7 @@ about 0.5 ms on a laptop RTX 2050 with every type switched on, including the tra
 - **DataMatrix** (all 30 ECC 200 sizes) and **QR** (versions 1-40, all correction levels), both with GS1.
 - **Linear:** Code 128, GS1-128, EAN-13, EAN-8, UPC-A, UPC-E, Code 39, ITF, Code 93 and Codabar. EAN and UPC add-ons
   (2 or 5 digits) are in `message.addOn`.
+- **GS1 DataBar:** Omnidirectional, Stacked, Limited, Expanded and Expanded Stacked.
 - **Off by default**, because other patterns can pass for them: MSI, Code 11, 2 of 5 (Industrial, IATA, Matrix, Data
   Logic) and Pharmacode. Add `kWeakFormats` to `setFormats` to read them.
 - Any rotation, dark on light or light on dark, mirrored matrix codes, many codes per frame.
@@ -79,8 +80,10 @@ sample. The photos are not in the repository, and their payloads are removed fro
   `setRecovery(0)` stays below 1 ms.
 - **QR and linear codes were only tested on synthetic images**, not on real photos yet.
 - EAN, UPC, Code 39 and ITF have weak or no checks of their own, so they need two scan lines that agree (UPC-E: three).
-  Scan lines are about 14 px apart, so very low bars can be missed (not measured). DataBar, Micro QR, Aztec and
+  Scan lines are about 14 px apart, so very low bars can be missed (not measured). Micro QR, Aztec and
   PDF417 are not read.
+- DataBar Stacked (the type with rows only 5 and 7 modules high) needs about 5 px per module, and even then some are
+  missed. The other DataBar types do not have this limit.
 - A Pharmacode needs at least 6 bars of both widths. It looks the same from both ends, so it is read from left to right
   in the image; a code that is upside down gives another number. Check digits of MSI and Code 11 stay in the text.
 - UPC-A and UPC-E are returned as 13 digits, as zxing-cpp does.

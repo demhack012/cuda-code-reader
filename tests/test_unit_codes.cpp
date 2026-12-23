@@ -1,4 +1,5 @@
 // QR and linear decoder tests on ideal symbols from zxing-cpp's zint-based writer.
+#include "databar.h"
 #include "linear_decoder.h"
 #include "qr_decoder.h"
 
@@ -142,10 +143,53 @@ static void testZintLinear() {
     }
     printf("  EAN/UPC add-on       %d of 3000 (writer refused %d)\n", ok, refused);
 }
+// DataBar: all rows of a symbol are scanned several times like the pipeline does, then assembled.
+static void testDataBar() {
+    struct K { const char* name; int sym; Format f; int o2; };
+    static const K ks[] = {{"DataBar", 29, Format::DataBar, 0}, {"DataBar Stacked", 79, Format::DataBar, 0}, {"DataBar Stacked Omni", 80, Format::DataBar, 0},
+        {"DataBar Limited", 30, Format::DataBarLimited, 0}, {"DataBar Expanded", 31, Format::DataBarExpanded, 0}, {"DataBar Exp. Stacked", 81, Format::DataBarExpanded, 0}};
+    for (const K& k : ks) {
+        int ok = 0, writer = 0;
+        for (int it = 0; it < 3000; ++it) {
+            std::string t, want; Zint z; const bool ex = k.f == Format::DataBarExpanded;
+            auto gtin = [&](const std::string& s) { int q = 0; for (int i = 0; i < 13; ++i) q += (s[i] - '0') * (i & 1 ? 1 : 3); return s + char('0' + (10 - q % 10) % 10); };
+            const std::string g = gtin((k.f == Format::DataBarLimited ? text(1, "01") : ex && it % 3 ? "9" : text(1, DIG)) + text(12, DIG)), date = "2" + text(1, DIG) + "0" + std::to_string(rnd(1, 9)) + "1" + text(1, DIG);
+            if (!ex) { t = g.substr(0, 13); want = "01" + g; }
+            else switch (it % 9) {
+                case 0: t = "[01]" + g + "[10]" + text(rnd(1, 12), ANY); break;
+                case 1: t = "[01]" + g + "[3103]0" + std::to_string(rnd(10000, 32767)); break;
+                case 2: t = "[01]" + g + "[320" + std::string(it & 1 ? "2" : "3") + "]00" + std::to_string(rnd(1000, 9999)); break;
+                case 3: t = "[10]" + text(rnd(1, 10), UP) + "[21]" + text(rnd(1, 10), DIG); break;
+                case 4: t = "[01]" + g + "[392" + text(1, "0123") + "]" + text(rnd(1, 6), DIG); break;
+                case 5: t = "[01]" + g + "[393" + text(1, "0123") + "]978" + text(rnd(1, 6), DIG); break;
+                case 6: t = "[21]" + text(rnd(1, 20), ANY + "!%&()*+,-./:;<=>?_"); break;
+                case 7: t = "[01]" + g + "[310" + text(1, "012345") + "]0" + text(5, DIG) + "[" + std::vector<std::string>{"11", "13", "15", "17"}[rnd(0, 3)] + "]" + date; break;
+                default: t = "[01]" + g + "[17]" + date + "[10]" + text(rnd(1, 9), DIG) + "[21]" + text(rnd(1, 9), ANY);
+            }
+            if (!zint(k.sym, t, z, ex ? 2 : 0, -1, k.sym == 81 ? rnd(1, 4) : 0)) { ++writer; if (writer < 3) printf("    writer: %s '%s'\n", z.err, t.c_str()); continue; }
+            std::vector<PairSeen> all; LinearResult r; bool good = false; std::string got; const bool flip = it & 32; float y = 0;
+            for (int row = 0; row < z.rows; ++row) for (int rep = 0; rep < 3; ++rep) {
+                y += (z.h[row] ? z.h[row] : 33) / 3; auto e = edgesOf(z.m.data() + row * z.cols, z.cols, (it % 5 - 2) * .08f, .03f);
+                if (flip) { std::vector<float> q; for (size_t i = e.size(); i--;) q.push_back(3000 - e[i]); e = q; }
+                if (k.f == Format::DataBarLimited) { LinearResult l[4]; if (decodeLinear(e.data(), int(e.size()), true, formatBit(k.f), l, 4)) got = std::string(l[0].view()); continue; }
+                BarPair p[64]; const int n = findBarPairs(e.data(), int(e.size()), true, p, 64);
+                for (int i = 0; i < n; ++i) { const float a = e[p[i].first], b = e[p[i].last]; addBarPair(all, {p[i], (a + b) / 2, flip ? -y * 3 : y * 3, b > a ? 1.f : -1.f, 0, std::fabs(b - a), p[i].module, 0, 0, 1}); }
+            }
+            DataBarResult d; if (!all.empty() && assembleDataBar(all, ~0u, d)) got = std::string(d.r.view());
+            if (ex) {  // [ai]value -> element string with separators after values of variable length
+                bool open = false; for (size_t i = 0; i < t.size();) if (t[i] == '[') { const size_t c = t.find(']', i); const std::string ai = t.substr(i + 1, c - i - 1); if (open) want += '\x1D'; want += ai; open = ai == "10" || ai == "21" || ai.compare(0, 2, "39") == 0; i = c + 1; } else want += t[i++];
+            }
+            good = got == want; CHECK(good, "%s '%s' -> '%s'", k.name, want.c_str(), got.c_str()); ok += good;
+        }
+        printf("  %-20s %d of %d\n", k.name, ok, 3000 - writer);
+    }
+}
 int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0);
     testRs();     printf("qr rs: %d checks, %d failures\n", g_checks, g_fail);
     testQr();     printf("+qr: %d checks, %d failures\n", g_checks, g_fail);
     testLinear(); printf("+linear: %d checks, %d failures\n", g_checks, g_fail);
+    testDataBar(); printf("+databar: %d checks, %d failures\n", g_checks, g_fail);
     testZintLinear(); printf("+zint linear: %d checks, %d failures\n", g_checks, g_fail);
     return g_fail != 0;
 }
