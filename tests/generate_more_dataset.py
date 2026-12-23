@@ -63,6 +63,16 @@ def stacked(sym, rowh, lo, hi):
             return np.repeat(m, rowh, 0), t.encode(), False
         raise ValueError("does not fit")
     return draw
+def postal(sym, data, want=None):
+    """Bars one module wide and one apart, with the heights of the writer times 1.3 to stay close to the real proportions."""
+    def draw(rng):
+        t, w = data(rng); m, h = z.encode(sym, t)
+        return rows(m, [v * 1.3 for v in h], 3), w.encode(), False
+    return draw
+def imb(rng):
+    a = g.rtext(rng, 1, DIG) + str(rng.integers(0, 5)) + g.rtext(rng, 18, DIG); b = g.rtext(rng, int(rng.choice([0, 5, 9, 11])), DIG)
+    return a + ("-" + b if b else ""), a + b
+def same(cs, *n): return lambda rng: (lambda t: (t, t))(g.rtext(rng, int(rng.choice(n)), cs))
 def sized(sym, sizes, lo, hi):
     """Matrix type with a random size option; content that does not fit is drawn again."""
     def draw(rng):
@@ -91,6 +101,13 @@ KINDS = {
     "pdf417": (stacked(55, 3, 3, 200), 2, 5.),
     "pdf417comp": (stacked(56, 3, 3, 200), 2, 5.),
     "micropdf": (stacked(84, 2, 3, 60), 1, 6.),
+    "postnet": (postal(40, same(DIG, 5, 9, 11)), 6, 5.),
+    "planet": (postal(82, same(DIG, 11, 13)), 6, 5.),
+    "imb": (postal(85, imb), 6, 5.),
+    "royalmail": (postal(70, same(AN, 7, 8, 9)), 6, 5.),
+    "kix": (postal(90, same(AN, 7, 8, 9)), 6, 5.),
+    "japanpost": (postal(76, same(DIG + "-", 7, 10, 14)), 6, 5.),
+    "auspost": (postal(63, lambda r: (lambda t: (t, "11" + t))(g.rtext(r, 8, DIG))), 6, 5.),
     "dmre": (dmre, 1, 9.),
     "databar": (databar(29, "omni", 33), 4, 6.),
     "databar_stk": (databar(79, "omni", 33), 4, 6.),
@@ -119,7 +136,7 @@ def job(a):
 def plan(rng, kinds):
     J = []; U = rng.uniform
     for k in kinds:
-        q, top = KINDS[k][1:]; s = lambda px, **kw: dict(size=k, px=min(px, top), quiet=float(q), **({"rot": float(U(-70, 70))} if k == "pharmacode" else {}), **kw)  # Pharmacode has no direction of its own
+        q, top = KINDS[k][1:]; s = lambda px, **kw: dict(size=k, px=min(px, top), quiet=float(q), **({"rot": float(U(-70, 70))} if k in ("pharmacode", "kix") else {}), **kw)  # these have no direction of their own
         lo = 2.0 if q >= 5 else 2.5                              # linear types from 2 px, matrix types from 2.5 px
         for px in (lo, 2.5, 3, 4, 6, 9):
             for _ in range(2): J.append((k, "size", dict(codes=[s(px) for _ in range(4 if px < 4 else 2)])))

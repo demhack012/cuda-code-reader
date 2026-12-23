@@ -13,6 +13,8 @@ about 0.5 ms on a laptop RTX 2050 with every type switched on, including the tra
 - **GS1 DataBar:** Omnidirectional, Stacked, Limited, Expanded and Expanded Stacked.
 - **Off by default**, because other patterns can pass for them: MSI, Code 11, 2 of 5 (Industrial, IATA, Matrix, Data
   Logic) and Pharmacode. Add `kWeakFormats` to `setFormats` to read them.
+- **Off by default**, because few places need them and they cost time: postal codes (POSTNET, PLANET, Intelligent Mail,
+  Royal Mail 4-state, KIX, Japan Post, Australia Post). Add `kRareFormats` to read them.
 - Any rotation, dark on light or light on dark, mirrored matrix codes, many codes per frame.
 - Types you do not need can be switched off to save time.
 - Input is only the image, its size and its pitch. No regions, sizes or code counts are needed.
@@ -94,6 +96,8 @@ sample. The photos are not in the repository, and their payloads are removed fro
   missed. The other DataBar types do not have this limit.
 - A Pharmacode needs at least 6 bars of both widths. It looks the same from both ends, so it is read from left to right
   in the image; a code that is upside down gives another number. Check digits of MSI and Code 11 stay in the text.
+- Postal codes need bars of about 3 px. KIX looks valid from both ends and is read from left to right in the image. Check
+  digits are verified and left out. An Australia Post customer text that is also a valid digit code is returned as digits.
 - UPC-A and UPC-E are returned as 13 digits, as zxing-cpp does.
 - **An idle GPU is slower.** With 20 ms or more between frames it lowers its clocks and a frame takes 3-5 ms.
 - Images above 8000 px are not supported, and modules larger than about 40 px are read unreliably. Scale such

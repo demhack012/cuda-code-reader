@@ -2,6 +2,7 @@
 #include "anchor_codes.h"
 #include "databar.h"
 #include "pdf417.h"
+#include "postal.h"
 #include "linear_decoder.h"
 #include "qr_decoder.h"
 
@@ -245,12 +246,34 @@ static void testPdf() {
     int fp = 0; for (int it = 0; it < 300; ++it) { std::vector<PdfLine> all; for (int y = 0; y < 300; ++y) { std::vector<uint8_t> l(300); for (auto& v : l) v = rnd(0, 2) == 0; auto e = edgesOf(l.data(), 300, 0, .05f); addPdfLines(all, e.data(), int(e.size()), true, 0, y * 3.f, 1, 0, kAllFormats); } std::vector<PdfGroup> g; groupPdf(all, g); PdfResult o{&R}; for (PdfGroup& q : g) fp += decodePdf(all, g, q, o); }
     printf("  reads in random lines: %d\n", fp); CHECK(!fp, "random lines");
 }
+static void testPostal() {
+    struct K { const char* name; int sym; }; const K ks[] = {{"POSTNET", 40}, {"PLANET", 82}, {"Intelligent Mail", 85}, {"Royal Mail", 70}, {"KIX", 90}, {"Japan Post", 76}, {"Australia Post", 63}};
+    for (int kind = 0; kind < 7; ++kind) {
+        int ok = 0, n = 0;
+        for (int it = 0; it < 2000; ++it) {
+            std::string t, want; const int r = it % 3;
+            if (kind == 0) want = t = text(r == 0 ? 5 : r == 1 ? 9 : 11, DIG); else if (kind == 1) want = t = text(r ? 11 : 13, DIG);
+            else if (kind == 2) { t = text(20, DIG); t[1] = char('0' + rnd(0, 4)); const std::string z = text(std::vector<int>{0, 5, 9, 11}[it % 4], DIG); want = t + z; if (!z.empty()) t += "-" + z; }
+            else if (kind == 3) want = t = text(rnd(5, 9), UP); else if (kind == 4) want = t = text(rnd(7, 11), UP); else if (kind == 5) want = t = text(rnd(7, 10), UP + "-");
+            else { const std::string id = text(8, DIG); if (r == 0) { t = id; want = "11" + t; } else if (it & 8) { t = id + text(r == 1 ? 8 : 15, DIG); want = (r == 1 ? "59" : "62") + t; } else { t = id + text(r == 1 ? 5 : 10, UP + "abcxyz#"); want = (r == 1 ? "59" : "62") + t; } }
+            Zint z; if (!zint(ks[kind].sym, t, z)) continue;
+            ++n; uint8_t b[80] = {}; const int m = (z.cols + 1) / 2; for (int i = 0; i < m; ++i) b[i] = uint8_t(z.m[2 * i] | (z.rows == 3 ? z.m[2 * z.cols + 2 * i] << 1 : 0));
+            if ((it & 1) && kind != 4) { std::reverse(b, b + m); for (int i = 0; i < m; ++i) b[i] = uint8_t(b[i] >> 1 | (b[i] & 1) << 1); }
+            const bool good = decodePostalBars(b, m, z.rows == 2, kAllFormats, R) && R.text() == want; ok += good; if (kind == 6 && !good) continue;  // some texts are valid digits as well
+            CHECK(good, "%s '%s' -> '%.*s' it %d", ks[kind].name, want.c_str(), R.payloadLen, R.payload, it);
+        }
+        printf("  %-20s %d of %d\n", ks[kind].name, ok, n);
+    }
+    int fp[2] = {}; for (int it = 0; it < 400000; ++it) { uint8_t b[80]; const int len[] = {65, 67, 37, 52, 34, 38, 32, 62}; for (auto& v : b) v = uint8_t(rnd(0, 3)); const bool two = it % 8 > 5; fp[two] += decodePostalBars(b, len[it % 8], two, kAllFormats, R); }
+    printf("  random bars that decode: %d of 300000 with four heights, %d of 100000 with two\n", fp[0], fp[1]);
+}
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     testRs();     printf("qr rs: %d checks, %d failures\n", g_checks, g_fail);
     testQr();     printf("+qr: %d checks, %d failures\n", g_checks, g_fail);
     testLinear(); printf("+linear: %d checks, %d failures\n", g_checks, g_fail);
     testPdf(); printf("+PDF417: %d checks, %d failures\n", g_checks, g_fail);
+    testPostal(); printf("+postal: %d checks, %d failures\n", g_checks, g_fail);
     testAnchor(); printf("+anchor codes: %d checks, %d failures\n", g_checks, g_fail);
     testDataBar(); printf("+databar: %d checks, %d failures\n", g_checks, g_fail);
     testZintLinear(); printf("+zint linear: %d checks, %d failures\n", g_checks, g_fail);

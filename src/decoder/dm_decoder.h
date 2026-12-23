@@ -11,13 +11,18 @@ namespace dm {
 enum class Format : uint8_t { DataMatrix, QRCode, Code128, EAN13, EAN8, UPCE, Code39, ITF, Code93, Codabar,
     Code11, MSI, Industrial25, Matrix25, Pharmacode,
     DataBar, DataBarLimited, DataBarExpanded,
-    MicroQRCode, RMQRCode, Aztec, PDF417, MicroPDF417, Count };  // EAN13 includes UPC-A
+    MicroQRCode, RMQRCode, Aztec, PDF417, MicroPDF417,
+    USPostal, RoyalMail, JapanPost, AustraliaPost, Count };  // EAN13 includes UPC-A
 constexpr unsigned formatBit(Format f) { return 1u << int(f); }
 constexpr unsigned kAllFormats = formatBit(Format::Count) - 1;
 // Types without a dependable check of their own. Off by default, since other patterns can pass for one of them.
 // Industrial25 includes 2 of 5 IATA, Matrix25 includes Data Logic. Check digits of these types stay in the text.
 constexpr unsigned kWeakFormats = formatBit(Format::Code11) | formatBit(Format::MSI) | formatBit(Format::Industrial25) | formatBit(Format::Matrix25) | formatBit(Format::Pharmacode);
-constexpr unsigned kDefaultFormats = kAllFormats & ~kWeakFormats;
+// Types that few places need. Off by default to save time. USPostal: POSTNET, PLANET and Intelligent Mail; RoyalMail: the
+// 4-state customer code and the Dutch KIX.
+constexpr unsigned kPostalFormats = formatBit(Format::USPostal) | formatBit(Format::RoyalMail) | formatBit(Format::JapanPost) | formatBit(Format::AustraliaPost);
+constexpr unsigned kRareFormats = kPostalFormats;
+constexpr unsigned kDefaultFormats = kAllFormats & ~kWeakFormats & ~kRareFormats;
 constexpr unsigned kAnchorFormats = formatBit(Format::MicroQRCode) | formatBit(Format::RMQRCode) | formatBit(Format::Aztec);
 constexpr unsigned kStackedFormats = formatBit(Format::PDF417) | formatBit(Format::MicroPDF417);  // found by scan lines, too
 constexpr unsigned kLinearFormats = kAllFormats & ~(formatBit(Format::DataMatrix) | formatBit(Format::QRCode) | kAnchorFormats);
@@ -25,7 +30,8 @@ inline const char* formatName(Format f) {
     static const char* n[] = {"DataMatrix", "QR Code", "Code 128", "EAN-13", "EAN-8", "UPC-E", "Code 39", "ITF", "Code 93", "Codabar",
         "Code 11", "MSI", "2 of 5 Industrial", "2 of 5 Matrix", "Pharmacode",
         "DataBar", "DataBar Limited", "DataBar Expanded",
-        "Micro QR Code", "rMQR Code", "Aztec", "PDF417", "MicroPDF417"};
+        "Micro QR Code", "rMQR Code", "Aztec", "PDF417", "MicroPDF417",
+        "US Postal", "Royal Mail", "Japan Post", "Australia Post"};
     static_assert(sizeof n / sizeof *n == size_t(Format::Count));
     return n[int(f)];
 }
@@ -63,6 +69,7 @@ struct DecodeResult {
             case Format::Industrial25: return "]S0";
             case Format::DataBar: case Format::DataBarLimited: case Format::DataBarExpanded: return "]e0";
             case Format::PDF417: case Format::MicroPDF417: return "]L2";
+            case Format::USPostal: case Format::RoyalMail: case Format::JapanPost: case Format::AustraliaPost: return "]X0";
             case Format::Matrix25: case Format::Pharmacode: return "]X0";
             default: return isGs1 ? "]d2" : "]d1";
         }

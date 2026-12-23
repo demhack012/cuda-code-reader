@@ -4,6 +4,7 @@
 #include "anchor_codes.h"
 #include "databar.h"
 #include "pdf417.h"
+#include "postal.h"
 #include "linear_decoder.h"
 #include "qr_decoder.h"
 
@@ -54,7 +55,7 @@ struct Worker { dm::DecodeScratch scratch; uint8_t mods[dm::kMaxModules], conf[d
 struct LinearRead { dm::LinearResult r; float ax, ay, bx, by, dx, dy, len, lo, hi, pad; int votes, addOnVotes; };  // a->b along the code, lo..hi across it
 
 struct Slot {
-    uint8_t* host = nullptr;
+    uint8_t* host = nullptr; bool fromHost = false;
     uint8_t* dev = nullptr;
     cudaArray_t arr[kLevels] = {};
     Params P{};
@@ -114,6 +115,8 @@ struct PipelineContext::Impl {
     void decodeQrCodes(Slot& s);
     void decodeLinearCodes(Slot& s);
     void decodeStacked(Slot& s);
+    const dm::GrayImage& image(Slot& s);
+    std::vector<uint8_t> pixels; dm::GrayImage gray{}; bool haveImage = false;  // copy of the frame for types measured by the CPU
     bool covered(const float* q) const;
     void init(Slot& s);
     void run(Slot& s, bool host);
@@ -259,17 +262,17 @@ void PipelineContext::submitHost(int slot) {
     Slot& s = d->slots[slot]; s.done[0] = s.done[1] = s.done[2] = 0;
     static const bool dma = std::getenv("DM_DMA") != nullptr;  // separate DMA copy, for comparison
     if (dma) { CU(cudaMemcpyAsync(s.dev, s.host, size_t(d->pitch) * d->h, cudaMemcpyHostToDevice, s.stream)); submitDevice(slot); return; }
-    CU(cudaGraphLaunch(s.exec[1], s.stream));
+    s.fromHost = true; CU(cudaGraphLaunch(s.exec[1], s.stream));
     cudaStreamQuery(s.stream);
 }
 void PipelineContext::submitDevice(int slot) {
     Slot& s = d->slots[slot]; s.done[0] = s.done[1] = s.done[2] = 0;
-    CU(cudaGraphLaunch(s.exec[0], s.stream));
+    s.fromHost = false; CU(cudaGraphLaunch(s.exec[0], s.stream));
     cudaStreamQuery(s.stream);  // nudges the WDDM command queue so work starts before wait()
 }
 const FrameResult& PipelineContext::wait(int slot) {
     Slot& s = d->slots[slot];
-    s.result.codes.clear(); d->result = &s.result; s.result.stats.qrUs = s.result.stats.linearUs = 0;
+    s.result.codes.clear(); d->result = &s.result; d->haveImage = false; s.result.stats.qrUs = s.result.stats.linearUs = 0;
     // Barcodes and QR codes are usually ready before the DataMatrix search ends: they are decoded in the meantime.
     using Us = std::chrono::duration<double, std::micro>;
     bool todo[3] = {(d->formats & kLinearBits) != 0, (d->formats & kTargetBits) != 0, (d->formats & dm::kStackedFormats) != 0}; double early = 0;
@@ -369,6 +372,16 @@ void PipelineContext::Impl::decodeQrCodes(Slot& s) {
     }
 }
 
+// The staging buffer is write-combined memory: normal reads from it are very slow, streaming loads are not.
+const dm::GrayImage& PipelineContext::Impl::image(Slot& s) {
+    if (haveImage) return gray;
+    const size_t bytes = size_t(pitch) * h; pixels.resize(bytes + 32);
+    uint8_t* to = reinterpret_cast<uint8_t*>((reinterpret_cast<uintptr_t>(pixels.data()) + 31) & ~uintptr_t(31));
+    if (s.fromHost) for (size_t i = 0; i < bytes; i += 32) _mm256_store_si256(reinterpret_cast<__m256i*>(to + i), _mm256_stream_load_si256(reinterpret_cast<const __m256i*>(s.host + i)));
+    else CU(cudaMemcpy(to, s.dev, bytes, cudaMemcpyDeviceToHost));
+    gray = {to, w, h, pitch}; haveImage = true; return gray;
+}
+
 // PDF417 and MicroPDF417, from the dense lines.
 void PipelineContext::Impl::decodeStacked(Slot& s) {
     const int nd = std::min(s.cnt->denseOut, kMaxDenseOut), ns = std::min(s.cnt->scans, kMaxScans); if (!nd) return;
@@ -448,6 +461,26 @@ void PipelineContext::Impl::decodeLinearCodes(Slot& s) {
                 }
                 if (!merged) reads.push_back(q);
             }
+        }
+    }
+    if (formats & dm::kPostalFormats) {
+        struct Mail { dm::DecodeResult m; float quad[8]; bool inverse; int votes; }; std::vector<Mail> mail;
+        for (int i = 0; i < ns; ++i) {
+            const ScanOut& o = scanCopy[i]; if (o.n < 24) continue;
+            { const float m = .5f * (edgeCopy[o.offset] + edgeCopy[o.offset + o.n - 1]); bool known = false; for (const Mail& t : mail) known |= t.votes >= 2 && insideQuad(t.quad, o.ox + o.dx * m, o.oy + o.dy * m); if (known) continue; }
+            for (int k = 0; k < o.n; ++k) e[k] = edgeCopy[o.offset + k];
+            const float f = o.dx < 0 ? -1.f : 1.f; if (f < 0) { std::reverse(e, e + o.n); for (int k = 0; k < o.n; ++k) e[k] = -e[k]; }  // left to right
+            Mail q{}; if (!dm::decodePostal([&]() -> const dm::GrayImage& { return image(s); }, e, o.n, (o.firstDark != 0) != (f < 0 && !(o.n & 1)) , o.ox, o.oy, o.dx * f, o.dy * f, formats, q.m, q.quad, q.inverse)) continue;
+            q.votes = 1; bool merged = false; const float x = (q.quad[0] + q.quad[4]) / 2, y = (q.quad[1] + q.quad[5]) / 2;
+            for (Mail& t : mail) if (t.m.format == q.m.format && t.m.text() == q.m.text() && insideQuad(t.quad, x, y)) { ++t.votes; merged = true; break; }
+            if (!merged) mail.push_back(q);
+        }
+        std::stable_sort(mail.begin(), mail.end(), [](const Mail& a, const Mail& b) { return a.votes > b.votes; });
+        for (const Mail& t : mail) {
+            // KIX has no check of its own.
+            const bool sure = t.m.format != dm::Format::RoyalMail;
+            if ((!sure && t.votes < 2) || covered(t.quad)) continue;
+            Detection d; d.message = t.m; std::memcpy(d.quad, t.quad, sizeof d.quad); d.rows = 1; d.cols = 0; d.inverse = t.inverse; d.mirrored = false; d.finder = 1; result->codes.push_back(d);
         }
     }
     for (dm::DataBarResult b; !pairs.empty() && dm::assembleDataBar(pairs, formats, b);) {
