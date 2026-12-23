@@ -14,7 +14,7 @@ about 0.5 ms on a laptop RTX 2050 with every type switched on, including the tra
 - **Off by default**, because other patterns can pass for them: MSI, Code 11, 2 of 5 (Industrial, IATA, Matrix, Data
   Logic) and Pharmacode. Add `kWeakFormats` to `setFormats` to read them.
 - **Off by default**, because few places need them and they cost time: postal codes (POSTNET, PLANET, Intelligent Mail,
-  Royal Mail 4-state, KIX, Japan Post, Australia Post) and MaxiCode. Add `kRareFormats` to read them.
+  Royal Mail 4-state, KIX, Japan Post, Australia Post), MaxiCode and Han Xin. Add `kRareFormats` to read them.
 - Any rotation, dark on light or light on dark, mirrored matrix codes, many codes per frame.
 - Types you do not need can be switched off to save time.
 - Input is only the image, its size and its pitch. No regions, sizes or code counts are needed.
@@ -98,6 +98,7 @@ sample. The photos are not in the repository, and their payloads are removed fro
   in the image; a code that is upside down gives another number. Check digits of MSI and Code 11 stay in the text.
 - MaxiCode needs hexagons of 2.5 px and takes about 2.3 ms of CPU time per code. Noise and hard shadows cost reads. Parts of
   a message split over several symbols are returned singly, without their number.
+- Han Xin needs modules of 2.5 px and three of its four corners. Chinese text is returned in GB 18030, as it is in the symbol.
 - Postal codes need bars of about 3 px. KIX looks valid from both ends and is read from left to right in the image. Check
   digits are verified and left out. An Australia Post customer text that is also a valid digit code is returned as digits.
 - UPC-A and UPC-E are returned as 13 digits, as zxing-cpp does.

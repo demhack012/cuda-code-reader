@@ -6,6 +6,7 @@
 #include "pdf417.h"
 #include "postal.h"
 #include "maxicode.h"
+#include "hanxin.h"
 #include "linear_decoder.h"
 #include "qr_decoder.h"
 
@@ -36,7 +37,7 @@ const Stage kMatrix[] = {{"2a refine seeds", launchRefine},
 
 const Stage kLinear[] = {{"4a scan seeds", launchScanSeeds}, {"4b scan lines", launchScans}, {"4c signal", launchScansDone}, {"4d dense lines", launchDense}, {"4e signal", launchDenseDone}};
 const Stage kQr[] = {{"5a finders", launchFinders}, {"5b groups", launchQrGroup}, {"5c QR fit+sample", launchQrFit}, {"5d single targets", launchAnchors}, {"5e signal", launchQrDone}};
-constexpr unsigned kDmBit = dm::formatBit(dm::Format::DataMatrix), kQrBit = dm::formatBit(dm::Format::QRCode), kTargetBits = kQrBit | dm::kAnchorFormats | dm::formatBit(dm::Format::MaxiCode), kLinearBits = dm::kLinearFormats, kPairBits = dm::formatBit(dm::Format::DataBar) | dm::formatBit(dm::Format::DataBarExpanded);
+constexpr unsigned kDmBit = dm::formatBit(dm::Format::DataMatrix), kQrBit = dm::formatBit(dm::Format::QRCode), kTargetBits = kQrBit | dm::kAnchorFormats | dm::formatBit(dm::Format::MaxiCode) | dm::formatBit(dm::Format::HanXin), kLinearBits = dm::kLinearFormats, kPairBits = dm::formatBit(dm::Format::DataBar) | dm::formatBit(dm::Format::DataBarExpanded);
 
 // Second pass over the edges already on the device, only for frames with too few codes.
 const Stage kRecovery[] = {{"R arms", launchArms}, {"R size", launchArmSize}, {"R fit+sample", launchFit}};
@@ -221,7 +222,7 @@ void PipelineContext::Impl::run(Slot& s, bool host) {
 
 void PipelineContext::Impl::capture(Slot& s) {
     releaseGraphs(s);
-    s.P.anchorKinds = !!(formats & dm::formatBit(dm::Format::MicroQRCode)) | !!(formats & dm::formatBit(dm::Format::RMQRCode)) << 1 | !!(formats & dm::formatBit(dm::Format::Aztec)) << 2 | !!(formats & dm::formatBit(dm::Format::MaxiCode)) << 3; s.P.anchors = anchors;
+    s.P.anchorKinds = !!(formats & dm::formatBit(dm::Format::MicroQRCode)) | !!(formats & dm::formatBit(dm::Format::RMQRCode)) << 1 | !!(formats & dm::formatBit(dm::Format::Aztec)) << 2 | !!(formats & dm::formatBit(dm::Format::MaxiCode)) << 3 | !!(formats & dm::formatBit(dm::Format::HanXin)) << 4; s.P.anchors = anchors;
     s.P.stacked = !!(formats & dm::kStackedFormats);
     s.P.minScanEdges = formats & dm::formatBit(dm::Format::Pharmacode) ? 12 : formats & kPairBits ? 16 : 24;
     for (int k = 0; k < 3; ++k) {
@@ -388,14 +389,21 @@ const dm::GrayImage& PipelineContext::Impl::image(Slot& s) {
 
 // Types whose target the GPU finds and whose modules are read here.
 void PipelineContext::Impl::decodeTargets(Slot& s) {
-    if (!(formats & dm::formatBit(dm::Format::MaxiCode))) return;
+    if (!(formats & (dm::formatBit(dm::Format::MaxiCode) | dm::formatBit(dm::Format::HanXin)))) return;
+    std::vector<dm::HanXinCorner> corners;
     for (int i = 0; i < kMaxTargets; ++i) {
         const Finder& f = s.targets[i]; if (f.mu <= 0) continue;
+        if (f.kind == 1) { bool twice = false; for (const auto& c : corners) twice |= std::hypot(c.x - f.c.x, c.y - f.c.y) < c.module; dm::HanXinCorner c{f.c.x, f.c.y, f.u.x, f.u.y, std::sqrt(f.mu * f.mv), f.pol < 0}; if (!twice && dm::alignHanXin(image(s), c)) corners.push_back(c); continue; }
         bool known = false; for (const Detection& d : result->codes) known |= insideQuad(d.quad, f.c.x, f.c.y);
         for (int j = 0; j < i; ++j) known |= s.targets[j].pol == f.pol && std::hypot(f.c.x - s.targets[j].c.x, f.c.y - s.targets[j].c.y) < .3f * f.mu && std::fabs(s.targets[j].mu * s.targets[j].mv / (f.mu * f.mv) - 1) < .15f;  // tried already
         if (known) continue;
         Detection d; if (!dm::decodeMaxiCode(image(s), f.c.x, f.c.y, std::sqrt(f.mu * f.mv), f.pol < 0, tmp, d.quad)) continue;
         d.message = tmp; d.rows = 33; d.cols = 30; d.inverse = f.pol < 0; d.mirrored = false; d.finder = 1; result->codes.push_back(d);
+    }
+    auto hx = std::make_unique<dm::HanXinResult>();
+    while (corners.size() >= 3 && dm::findHanXin(image(s), corners, *hx)) {
+        if (covered(hx->quad)) continue;
+        Detection d; d.message = hx->message; std::memcpy(d.quad, hx->quad, sizeof d.quad); d.rows = d.cols = hx->size; d.inverse = hx->inverse; d.mirrored = hx->mirrored; d.finder = 1; result->codes.push_back(d);
     }
 }
 

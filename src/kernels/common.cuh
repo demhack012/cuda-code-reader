@@ -58,7 +58,7 @@ struct Bundle { float2 c; float len; int level; float xx, yy, xy; float2 d; int 
 inline constexpr int kAngles = 17;
 struct Strip { float2 c, d; float len; int level; float score[kAngles]; };  // 14 px of a stacked code
 struct ScanOut { float ox, oy, dx, dy, height; int n, offset, firstDark, words; };  // words: 2 / 4 = PDF417-like words start at even / odd edges. position = o + d * edge; n = 0: nothing emitted
-struct Finder { float2 c, u; float mu, mv, thr, contrast; int pol, level; };  // centre, axis, module size along u and rot90(u), level 0 px
+struct Finder { float2 c, u; float mu, mv, thr, contrast; int pol, level, kind; };  // kind of a target for the CPU: 0 MaxiCode, 1 Han Xin corner. centre, axis, module size along u and rot90(u), level 0 px
 struct QrCand { int i, j, k; };                                          // finders at top left, top right, bottom left
 struct QrOut { float quad[8]; int dim, offset, inverse; float score; int layout, info; };  // corners TL TR BR BL; dim = 0: nothing emitted
 // layout -1: QR. Otherwise see decoder/anchor_codes.h; info = decoded format information.
@@ -93,7 +93,7 @@ struct Params {
     uint16_t* outEdges;
     int* done;       // mapped host memory: finished: [0] scan lines, [1] QR branch, [2] dense lines
     Finder* finders; Finder* unique; QrCand* qr; uint8_t* qrScratch; QrOut* outQr; uint8_t* outQrPool;
-    Finder* bulls; const AnchorTables* anchors; int anchorKinds;  // kinds: 1 Micro QR, 2 rMQR, 4 Aztec, 8 MaxiCode
+    Finder* bulls; const AnchorTables* anchors; int anchorKinds;  // kinds: 1 Micro QR, 2 rMQR, 4 Aztec, 8 MaxiCode, 16 Han Xin
     Finder* outTargets;  // mapped host memory: targets that the CPU reads itself; mu = 0: nothing emitted
 };
 

@@ -4,6 +4,7 @@
 #include "pdf417.h"
 #include "postal.h"
 #include "maxicode.h"
+#include "hanxin.h"
 #include "linear_decoder.h"
 #include "qr_decoder.h"
 
@@ -286,12 +287,24 @@ static void testMaxi() {
     for (int it = 0; it < 20000; ++it) { uint8_t m[990]; for (auto& v : m) v = uint8_t(rnd(0, 1)); wrong += decodeMaxiModules(m, R); }
     CHECK(!wrong, "random hexagons decode");
 }
+static void testHanXin() {
+    int ok = 0, n = 0; std::string any; for (int c = 1; c < 256; ++c) any += char(c);
+    for (int v = 1; v <= 84; ++v) for (int ec = 1; ec <= 4; ++ec) for (int it = 0; it < 6; ++it) {
+        const int top = std::min(1500, 8 + v * 12); std::string t; if (it < 4) t = text(rnd(1, top / (1 + (it == 3))), it == 0 ? DIG : it == 1 ? UP : it == 2 ? ANY + " ;" : any); else for (int k = rnd(1, 8 + v * 4); k--;) { t += char(rnd(it == 4 ? 0xB0 : 0xD8, it == 4 ? 0xD6 : 0xF7)); t += char(rnd(0xA1, 0xFE)); }
+        Zint z; if (!zint(116, t, z, 0, ec, v)) continue;
+        std::vector<uint8_t> m(z.m); for (int k = rnd(0, 2); k--;) m[rnd(0, z.rows * z.cols - 1)] ^= 1;
+        ++n; const bool good = z.rows == 21 + 2 * v && decodeHanXinModules(m.data(), z.rows, R) && R.text() == t; ok += good; CHECK(good, "Han Xin version %d level %d kind %d", v, ec, it);
+    }
+    int wrong = 0; for (int it = 0; it < 20000; ++it) { uint8_t m[31 * 31]; for (auto& x : m) x = uint8_t(rnd(0, 1)); wrong += decodeHanXinModules(m, 23 + 2 * (it % 5), R); }
+    printf("  Han Xin              %d of %d\n", ok, n); CHECK(!wrong, "random modules decode");
+}
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     testRs();     printf("qr rs: %d checks, %d failures\n", g_checks, g_fail);
     testQr();     printf("+qr: %d checks, %d failures\n", g_checks, g_fail);
     testLinear(); printf("+linear: %d checks, %d failures\n", g_checks, g_fail);
     testPdf(); printf("+PDF417: %d checks, %d failures\n", g_checks, g_fail);
+    testHanXin(); printf("+Han Xin: %d checks, %d failures\n", g_checks, g_fail);
     testMaxi(); printf("+MaxiCode: %d checks, %d failures\n", g_checks, g_fail);
     testPostal(); printf("+postal: %d checks, %d failures\n", g_checks, g_fail);
     testAnchor(); printf("+anchor codes: %d checks, %d failures\n", g_checks, g_fail);

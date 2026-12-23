@@ -71,12 +71,67 @@ __global__ void kRings(Params P) {
                     c = c + d * (.5f * (e[0][4] - e[1][4]));
                 }
                 if (!good || fmaxf(m[0], m[1]) > 1.9f * fminf(m[0], m[1])) continue;
+                int bad = 0;                                                // dark and light rings all around
+                for (int i = 0; i < 64; ++i) { const float w = .392699f * (i & 15) + .2f, r = .97f + .785f * (i >> 4); bad += (sg * (px(P, l, c + n * (cosf(w) * r * m[1]) + rot90(n) * (sinf(w) * r * m[0])) - thr) < 0) != !(i >> 4 & 1); }
+                if (bad > 14) continue;
                 const float f = float(1 << l); F = Finder{c * f, n, m[1] * f, m[0] * f, thr, con, pol, l}; ok = true;
             }
         }
     }
     if (ok) {
         const float g = 4.f * sqrtf(F.mu * F.mv); const uint32_t tag = (uint32_t(int(F.c.x / g)) * 73856093u ^ uint32_t(int(F.c.y / g)) * 19349663u ^ 0x5bd1e995u) | 1u;
+        ok = atomicCAS(&P.aux[kAuxHash / 2 + ((tag * 2654435761u) >> 18)], 0u, tag) != tag;
+    }
+    const int k = warpAppend(ok, &P.cnt->targets);
+    if (ok && k < kMaxTargets) P.outTargets[k] = F;
+}
+
+// Han Xin: a 3 x 3 block with two lines beside it in two directions a quarter turn apart. u: the direction from which
+// the other one follows by rot90.
+__global__ void kHanXin(Params P) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x, ns = min(P.cnt->seeds, kMaxSeeds);
+    if ((i & ~31) >= ns) return;
+    bool ok = i < ns; Finder F{};
+    if (ok) {
+        const Seed s = P.seeds[i]; const float2 q0 = make_float2(s.x, s.y), nn = unit(make_float2(s.nx, s.ny)); ok = false;
+        for (int way = 0; way < 4 && !ok; ++way) {                  // both polarities, one level up (less noise) and on this one
+            const int pol = way & 1 ? -1 : 1, up = way < 2; int l = s.level; if (up && l == kLevels - 1) continue;
+            const float2 n = nn * float(pol), t = rot90(n); const float sg = float(pol), a0 = px(P, l, q0 - n * 1.4f), b0 = px(P, l, q0 + n * 1.1f), con = sg * (a0 - b0);
+            if (con < 14.f) continue;
+            const float thr = .5f * (a0 + b0); float x[5]; float2 p = q0 + n * .6f; if (up) { ++l; p = q0 * .5f + n * .6f; }
+            if (crossings(P, l, p, n, thr, sg, .5f, 16.f, x, 1) < 1) continue;
+            // one module wide: outermost line, the block comes last; three wide: the block comes first
+            if (crossings(P, l, p, n, thr, sg, fmaxf(.4f, .2f * fminf(x[0] + .6f, 6.f)), 8.f * (x[0] + .6f) + 3.f, x, 5) < 5) continue;
+            const float M = (x[4] + .6f) / 7.f;
+            if (M < 1.2f || M > (l == kLevels - 1 ? 14.f : 5.f)) continue;
+            bool first = true, last = true; for (int k = 0; k < 4; ++k) { const float e = x[k] + .6f; last &= fabsf(e - (k + 1) * M) < .6f * M; first &= fabsf(e - (k + 3) * M) < .6f * M; }
+            if (!first && !last) continue;
+            float2 c = p + n * ((first ? 1.5f : 5.5f) * M - .6f); float a[2][5]; const float st = fmaxf(.35f, .2f * M), mx = 7.5f * M; int arm = -1; bool good = true;
+            for (int k = 0; k < 2 && good; ++k) good = crossings(P, l, c, t * (k ? -1.f : 1.f), thr, sg, st, mx, a[k], 1) == 1 && a[k][0] < 3.4f * M;
+            if (!good || fabsf(a[0][0] + a[1][0] - 3.f * M) > 1.2f * M) continue;
+            const float mt = (a[0][0] + a[1][0]) / 3.f; c = c + t * (.5f * (a[0][0] - a[1][0]));
+            for (int k = 0; k < 2; ++k) {
+                if (crossings(P, l, c, t * (k ? -1.f : 1.f), thr, sg, st, mx, a[k], 5) < 5) continue;
+                bool even = true; for (int j = 0; j < 5; ++j) even &= fabsf(a[k][j] - (1.5f + j) * a[k][4] / 5.5f) < .5f * mt; if (even && a[k][4] < 5.5f * 1.4f * mt && a[k][4] > 5.5f * .7f * mt) arm = k;
+            }
+            if (arm < 0 || mt > 1.8f * M || M > 1.8f * mt) continue;
+            const float2 a1 = first ? n : n * -1.f, a2 = t * (arm ? -1.f : 1.f); const float f = float(1 << l);
+            // The whole 7 x 7 pattern must be there, in any of the four orientations and roughly at this angle.
+            const float2 u0 = dot(rot90(a1), a2) > 0 ? a1 : a2; const float mm = sqrtf(M * a[arm][4] / 5.5f); float2 best = u0; int least = 99;
+            for (int k = 0; k < 11; ++k) {
+                const float w = .06f * (k - 5); const float2 e = u0 * cosf(w) + rot90(u0) * sinf(w);
+                for (int d = 0; d < 4; ++d) {
+                    const float2 g = d == 0 ? e : d == 1 ? rot90(e) : d == 2 ? e * -1.f : rot90(e) * -1.f, h = rot90(g); int bad = 0;
+                    for (int i = 0; i < 49 && bad < least; ++i) { const int x = i % 7 - 1, y = i / 7 - 1, r = max(x, y); bad += (sg * (px(P, l, c + g * (x * mm) + h * (y * mm)) - thr) < 0) != (r < 2 || r == 3 || r == 5); }
+                    if (bad < least) { least = bad; best = g; }
+                }
+            }
+            if (least > 13) continue;
+            F = Finder{c * f, best, M * f, a[arm][4] / 5.5f * f, thr, con, pol, l, 1}; ok = true;
+        }
+    }
+    if (ok) {
+        const float g = 2.f * sqrtf(F.mu * F.mv); const uint32_t tag = (uint32_t(int(F.c.x / g)) * 73856093u ^ uint32_t(int(F.c.y / g)) * 19349663u ^ 0x2545f491u) | 1u;
         ok = atomicCAS(&P.aux[kAuxHash / 2 + ((tag * 2654435761u) >> 18)], 0u, tag) != tag;
     }
     const int k = warpAppend(ok, &P.cnt->targets);
@@ -306,6 +361,7 @@ __global__ __launch_bounds__(kAThreads) void kAnchors(Params P) {
 void launchAnchors(const Params& P, cudaStream_t s) {
     if (!P.anchorKinds) return;
     if (P.anchorKinds & 8) kRings<<<kMaxSeeds / 256, 256, 0, s>>>(P);
+    if (P.anchorKinds & 16) kHanXin<<<kMaxSeeds / 256, 256, 0, s>>>(P);
     if (!(P.anchorKinds & 7)) return;
     if (P.anchorKinds & 4) { kBulls<<<kMaxSeeds / 256, 256, 0, s>>>(P); kBullAxes<<<kMaxBulls / 8, 256, 0, s>>>(P); }
     kAnchors<<<kMaxUnique + kMaxBulls, kAThreads, 0, s>>>(P);

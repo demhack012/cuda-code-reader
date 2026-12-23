@@ -124,6 +124,7 @@ KINDS = {
     "kix": (postal(90, same(AN, 7, 8, 9)), 6, 5.),
     "japanpost": (postal(76, same(DIG + "-", 7, 10, 14)), 6, 5.),
     "auspost": (postal(63, lambda r: (lambda t: (t, "11" + t))(g.rtext(r, 8, DIG))), 6, 5.),
+    "hanxin": (sized(116, (0,), 5, 120), 2, 9.),
     "maxicode": (maxicode, 1, 9.),
     "dmre": (dmre, 1, 9.),
     "databar": (databar(29, "omni", 33), 4, 6.),
