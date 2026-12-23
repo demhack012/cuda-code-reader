@@ -26,6 +26,19 @@ static bool make(const std::string& t, BarcodeFormat f, const std::string& opt, 
         s.bytes.assign(b.bytes().begin(), b.bytes().end()); s.aim = b.symbologyIdentifier(); return true;
     } catch (...) { return false; }
 }
+extern "C" __declspec(dllimport) int zintref_encode(int, int, int, int, int, const unsigned char*, int, unsigned char*, int, int*, int*, float*, char*);
+struct Zint { int rows = 0, cols = 0; std::vector<uint8_t> m; float h[200]; char err[100]; };
+static bool zint(int sym, const std::string& t, Zint& z, int mode = 0, int o1 = -1, int o2 = 0, int o3 = 0) {
+    static std::vector<uint8_t> buf(1 << 20);
+    if (zintref_encode(sym, mode, o1, o2, o3, (const unsigned char*)t.data(), int(t.size()), buf.data(), int(buf.size()), &z.rows, &z.cols, z.h, z.err)) return false;
+    z.m.assign(buf.begin(), buf.begin() + z.rows * z.cols); return true;
+}
+// Edges of one row with print gain and edge noise (in modules), 3 px per module.
+static std::vector<float> edgesOf(const uint8_t* m, int n, float gain, float noise) {
+    std::vector<float> e;
+    for (int x = 0; x <= n; ++x) { const int a = x ? m[x - 1] : 0, b = x < n ? m[x] : 0; if (a != b) e.push_back((x + (b ? -gain : gain) / 2 + std::normal_distribution<float>(0, noise)(rng)) * 3); }
+    return e;
+}
 static const std::string DIG = "0123456789", UP = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", ANY = UP + "abcdefghijklmnopqrstuvwxyz-./:=&?";
 static DecodeResult R;
 
@@ -85,9 +98,32 @@ static void testLinear() {
     for (int it = 0; it < total; ++it) { float e[200], x = 0; for (float& v : e) v = x += 1 + G(rng) + (rnd(0, 40) == 0 ? 20 : 0); LinearResult r[4]; fp += decodeLinear(e, 200, true, ~0u, r, 4) > 0; }
     printf("  linear per kind:"); for (int p : per) printf(" %d", p); printf(" of 3000 (writer refused %d UPC-E); %d of %d random lines decode to something\n", skipped, fp, total);
 }
+// Linear types that only Zint can draw: every row must give exactly the text, in both directions, with print gain.
+struct ZKind { const char* name; int sym; Format f; std::string (*text)(); std::string (*want)(const std::string&); int o2; };
+static std::string same(const std::string& s) { return s; }
+static const ZKind kZint[] = {
+    {"Code 93", 25, Format::Code93, [] { return text(rnd(1, 20), rnd(0, 1) ? UP + "-. $/+%" : ANY + "!#(),;<>@[]_{}~"); }, same, 0},
+    {"Codabar", 18, Format::Codabar, [] { return text(1, "ABCD") + text(rnd(3, 18), DIG + "-$:/.+") + text(1, "ABCD"); }, same, 0},
+};
+static void testZintLinear() {
+    for (const ZKind& k : kZint) {
+        int ok = 0, n = 3000;
+        for (int it = 0; it < n; ++it) {
+            const std::string t = k.text(); Zint z;
+            if (!zint(k.sym, t, z, 0, -1, k.o2)) { CHECK(false, "%s writer '%s': %s", k.name, t.c_str(), z.err); continue; }
+            auto e = edgesOf(z.m.data(), z.cols, (it % 5 - 2) * .1f, .03f);
+            if (it & 32) { std::vector<float> r; for (size_t i = e.size(); i--;) r.push_back(5000 - e[i]); e = r; }
+            LinearResult r[4]; const int c = decodeLinear(e.data(), int(e.size()), true, ~0u, r, 4);
+            const bool good = c == 1 && r[0].view() == k.want(t) && r[0].format == k.f && r[0].first == 0 && r[0].last == int(e.size()) - 1;
+            CHECK(good, "%s '%s' -> n=%d '%.*s'", k.name, t.c_str(), c, c ? r[0].len : 0, r[0].text); ok += good;
+        }
+        printf("  %-20s %d of %d\n", k.name, ok, n);
+    }
+}
 int main() {
     testRs();     printf("qr rs: %d checks, %d failures\n", g_checks, g_fail);
     testQr();     printf("+qr: %d checks, %d failures\n", g_checks, g_fail);
     testLinear(); printf("+linear: %d checks, %d failures\n", g_checks, g_fail);
+    testZintLinear(); printf("+zint linear: %d checks, %d failures\n", g_checks, g_fail);
     return g_fail != 0;
 }

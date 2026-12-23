@@ -4,8 +4,6 @@
 
 namespace dm {
 
-constexpr unsigned formatBit(Format f) { return 1u << int(f); }
-
 struct LinearResult {
     static constexpr int kMaxText = 100;
     Format format;

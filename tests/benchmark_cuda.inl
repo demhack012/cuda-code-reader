@@ -8,7 +8,7 @@ static PipelineContext& ctxFor(int w, int h) {
     auto& p = m[{w, h}];
     if (!p) { p = std::make_unique<PipelineContext>(w, h, 2); if (std::getenv("DM_RECOVER")) p->setRecovery(std::atoi(std::getenv("DM_RECOVER")));
         const unsigned D = cuda_code_reader::formatBit(cuda_code_reader::Format::DataMatrix), Q = cuda_code_reader::formatBit(cuda_code_reader::Format::QRCode);
-        p->setFormats(g_formats == "dm" ? D : g_formats == "qr" ? Q : g_formats == "linear" ? cuda_code_reader::kAllFormats & ~(D | Q) : cuda_code_reader::kAllFormats); }  // see setRecovery
+        p->setFormats(g_formats == "dm" ? D : g_formats == "qr" ? Q : g_formats == "linear" ? dm::kLinearFormats : cuda_code_reader::kAllFormats); }  // see setRecovery
     return *p;
 }
 static void stage(PipelineContext& c, int slot, const uint8_t* img, int w, int h) {

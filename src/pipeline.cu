@@ -29,7 +29,7 @@ const Stage kMatrix[] = {{"2a refine seeds", launchRefine},
 
 const Stage kLinear[] = {{"4a scan seeds", launchScanSeeds}, {"4b scan lines", launchScans}, {"4c signal", launchScansDone}};
 const Stage kQr[] = {{"5a finders", launchFinders}, {"5b groups", launchQrGroup}, {"5c QR fit+sample", launchQrFit}, {"5d signal", launchQrDone}};
-constexpr unsigned kDmBit = dm::formatBit(dm::Format::DataMatrix), kQrBit = dm::formatBit(dm::Format::QRCode), kLinearBits = kAllFormats & ~(kDmBit | kQrBit);
+constexpr unsigned kDmBit = dm::formatBit(dm::Format::DataMatrix), kQrBit = dm::formatBit(dm::Format::QRCode), kLinearBits = dm::kLinearFormats;
 
 // Second pass over the edges already on the device, only for frames with too few codes.
 const Stage kRecovery[] = {{"R arms", launchArms}, {"R size", launchArmSize}, {"R fit+sample", launchFit}};

@@ -10,8 +10,9 @@
 namespace cuda_code_reader {
 
 using dm::Format;
-constexpr unsigned kAllFormats = 0xFF;
-constexpr unsigned formatBit(Format f) { return 1u << int(f); }
+using dm::formatBit;
+using dm::kAllFormats;
+using dm::formatName;
 
 struct Detection {
     dm::DecodeResult message;   // format, payload bytes, GS1 flag, RS statistics

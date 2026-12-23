@@ -8,7 +8,15 @@
 
 namespace dm {
 
-enum class Format : uint8_t { DataMatrix, QRCode, Code128, EAN13, EAN8, UPCE, Code39, ITF };  // EAN13 includes UPC-A
+enum class Format : uint8_t { DataMatrix, QRCode, Code128, EAN13, EAN8, UPCE, Code39, ITF, Code93, Codabar, Count };  // EAN13 includes UPC-A
+constexpr unsigned formatBit(Format f) { return 1u << int(f); }
+constexpr unsigned kAllFormats = formatBit(Format::Count) - 1;
+constexpr unsigned kLinearFormats = kAllFormats & ~(formatBit(Format::DataMatrix) | formatBit(Format::QRCode));
+inline const char* formatName(Format f) {
+    static const char* n[] = {"DataMatrix", "QR Code", "Code 128", "EAN-13", "EAN-8", "UPC-E", "Code 39", "ITF", "Code 93", "Codabar"};
+    static_assert(sizeof n / sizeof *n == size_t(Format::Count));
+    return n[int(f)];
+}
 
 struct DecodeResult {
     static constexpr int kMaxPayload = 7120;  // the largest QR code holds 7089 digits
@@ -34,6 +42,8 @@ struct DecodeResult {
             case Format::EAN8: return "]E4";
             case Format::Code39: return "]A0";
             case Format::ITF: return "]I0";
+            case Format::Code93: return "]G0";
+            case Format::Codabar: return "]F0";
             default: return isGs1 ? "]d2" : "]d1";
         }
     }

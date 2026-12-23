@@ -195,6 +195,86 @@ bool code39(const Line& L, int k, LinearResult& r) {
     return true;
 }
 
+const char kC93[48][7] = {
+    "131112","111213","111312","111411","121113","121212","121311","111114","131211","141111","211113","211212","211311","221112","221211","231111",
+    "112113","112212","112311","122112","132111","111123","111222","111321","121122","131121","212112","212211","211122","211221","221121","222111",
+    "112122","112221","122121","123111","121131","311112","311211","321111","112131","113121","211131","121221","312111","311121","122211","111141"};
+
+bool code93(const Line& L, int k, LinearResult& r) {
+    static const Columns<6, 48> T(kC93);
+    if (k + 6 * 5 + 1 > L.n) return false;
+    const float* w = L.w + k; const float mod = L.span(k, 6) / 9; float e;
+    if (L.before(k) < 5 * mod || nearest(w, true, 0, 9, T, 47, 48, e) != 47) return false;
+    const float g = std::clamp((w[0] + w[2] + w[4] - 6 * mod) / 6 + (w[0] + w[2] - 2 * mod) / 6, -.35f * mod, .35f * mod) * .5f;
+    int c[120], n = 0; float worst = e; int at = k + 6;
+    for (;; at += 6) {
+        if (at + 7 > L.n || n >= 110) return false;
+        const float m2 = L.span(at, 6) / 9;
+        if (!similar(m2, mod, .3f)) return false;
+        const int v = nearest(L.w + at, true, g, 9, T, 0, 48, e);
+        if (v < 0) return false;
+        worst = std::max(worst, e);
+        if (v == 47) { if (L.w[at + 6] > 2.2f * m2 || L.after(at + 7) < 5 * m2) return false; break; }
+        c[n++] = v;
+    }
+    if (n < 3) return false;
+    for (int pass = 0; pass < 2; ++pass) {  // C with weights up to 20, then K over C as well with weights up to 15
+        const int m = n - 2 + pass; int s = 0;
+        for (int i = 0; i < m; ++i) s += c[i] * ((m - 1 - i) % (pass ? 15 : 20) + 1);
+        if (s % 47 != c[m]) return false;
+    }
+    static const char kSet[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%";
+    r.len = 0;
+    for (int i = 0; i < n - 2; ++i) {
+        int v;
+        if (c[i] < 43) v = kSet[c[i]];
+        else {  // shift characters ($) (%) (/) (+) followed by a letter: full ASCII
+            if (i + 1 >= n - 2 || c[i + 1] < 10 || c[i + 1] > 35) return false;
+            const int q = c[i + 1] - 10;  // A = 0
+            switch (c[i++]) {
+                case 43: v = q + 1; break;
+                case 44: v = q < 5 ? 27 + q : q < 10 ? 59 + q - 5 : q < 15 ? 91 + q - 10 : q < 20 ? 123 + q - 15 : q == 20 ? 0 : q == 21 ? 64 : q == 22 ? 96 : 127; break;
+                case 45: v = q == 25 ? 58 : 33 + q; break;
+                default: v = 97 + q;
+            }
+        }
+        if (r.len < LinearResult::kMaxText) r.text[r.len++] = char(v);
+    }
+    r.format = Format::Code93; r.gs1 = false; r.first = k; r.last = at + 7; r.error = worst;
+    return true;
+}
+
+bool codabar(const Line& L, int k, LinearResult& r) {
+    static const char kSet[] = "0123456789-$:/.+ABCD";
+    static const uint8_t kPat[20] = {0x03, 0x06, 0x09, 0x60, 0x12, 0x42, 0x21, 0x24, 0x30, 0x48, 0x0C, 0x18, 0x45, 0x51, 0x54, 0x15, 0x1A, 0x29, 0x0B, 0x0E};
+    if (k + 8 * 3 + 7 > L.n) return false;
+    const float* w = L.w + k;
+    // All start characters have one wide of four bars and two wide of three spaces.
+    float b[4] = {w[0], w[2], w[4], w[6]}, s[3] = {w[1], w[3], w[5]}; std::sort(b, b + 4); std::sort(s, s + 3);
+    const float nb = (b[0] + b[1] + b[2]) / 3, n0 = .5f * (nb + s[0]), g = std::clamp(.5f * (nb - s[0]), -.35f * n0, .35f * n0);
+    if (L.before(k) < 5 * n0) return false;
+    auto symbol = [&](int at) {
+        float v[7], q[7]; for (int i = 0; i < 7; ++i) q[i] = v[i] = std::max(L.w[at + i] + (i & 1 ? g : -g), .1f * n0);
+        std::sort(q, q + 7);
+        const int wide = q[5] / q[4] > q[4] / q[3] ? 2 : 3; const float lo = q[6 - wide], hi = q[7 - wide];
+        if (hi < 1.4f * lo || q[6] > 4.2f * n0 || lo > 1.8f * n0) return -1;
+        int m = 0; for (int i = 0; i < 7; ++i) m = m << 1 | (v[i] > .5f * (lo + hi));
+        for (int i = 0; i < 20; ++i) if (kPat[i] == m) return i;
+        return -1;
+    };
+    int c = symbol(k); if (c < 16) return false;
+    r.len = 0; r.text[r.len++] = kSet[c]; int at = k + 8;
+    for (;; at += 8) {
+        if (at + 7 > L.n || L.w[at - 1] > 4.5f * n0 || r.len >= LinearResult::kMaxText) return false;
+        c = symbol(at); if (c < 0) return false;
+        r.text[r.len++] = kSet[c];
+        if (c >= 16) break;
+    }
+    if (r.len < 4 || L.after(at + 7) < 5 * n0) return false;
+    r.format = Format::Codabar; r.gs1 = false; r.first = k; r.last = at + 7; r.error = 0;
+    return true;
+}
+
 bool itf(const Line& L, int k, LinearResult& r) {
     const float* w = L.w + k;
     if (k + 4 + 30 + 3 > L.n) return false;
@@ -253,7 +333,8 @@ int decodeLinear(const float* edges, int n, bool firstDark, unsigned formats, Li
             if (k < next || k + 25 > m) continue;
             LinearResult& r = out[found];
             if (((formats & formatBit(Format::Code128)) && code128(L, k, r)) || ((formats & retail) && ean(L, k, formats, r)) ||
-                ((formats & formatBit(Format::Code39)) && code39(L, k, r)) || ((formats & formatBit(Format::ITF)) && itf(L, k, r))) {
+                ((formats & formatBit(Format::Code39)) && code39(L, k, r)) || ((formats & formatBit(Format::ITF)) && itf(L, k, r)) ||
+                ((formats & formatBit(Format::Code93)) && code93(L, k, r)) || ((formats & formatBit(Format::Codabar)) && codabar(L, k, r))) {
                 r.inverse = ((k & 1) == 0) != d0;
                 next = r.last;
                 if (dir) { const int a = r.first; r.first = n - 1 - r.last; r.last = n - 1 - a; }

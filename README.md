@@ -6,7 +6,7 @@ Written in CUDA and C++20 for 2.4 MP images (2048x1200 and 1936x1216). A frame w
 about 0.5 ms on a laptop RTX 2050 with every type switched on, including the transfer to the GPU.
 
 - **DataMatrix** (all 30 ECC 200 sizes) and **QR** (versions 1-40, all correction levels), both with GS1.
-- **Linear:** Code 128, GS1-128, EAN-13, EAN-8, UPC-A, UPC-E, Code 39 and ITF.
+- **Linear:** Code 128, GS1-128, EAN-13, EAN-8, UPC-A, UPC-E, Code 39, ITF, Code 93 and Codabar.
 - Any rotation, dark on light or light on dark, mirrored matrix codes, many codes per frame.
 - Types you do not need can be switched off to save time.
 - Input is only the image, its size and its pitch. No regions, sizes or code counts are needed.
@@ -76,7 +76,7 @@ sample. The photos are not in the repository, and their payloads are removed fro
   `setRecovery(0)` stays below 1 ms.
 - **QR and linear codes were only tested on synthetic images**, not on real photos yet.
 - EAN, UPC, Code 39 and ITF have weak or no checks of their own, so they need two scan lines that agree (UPC-E: three).
-  Scan lines are about 14 px apart, so very low bars can be missed (not measured). EAN add-ons, Code 93, Codabar, DataBar, Micro QR, Aztec and
+  Scan lines are about 14 px apart, so very low bars can be missed (not measured). EAN add-ons, DataBar, Micro QR, Aztec and
   PDF417 are not read.
 - UPC-A and UPC-E are returned as 13 digits, as zxing-cpp does.
 - **An idle GPU is slower.** With 20 ms or more between frames it lowers its clocks and a frame takes 3-5 ms.
