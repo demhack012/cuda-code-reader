@@ -1,6 +1,7 @@
 #include "pdf417.h"
 #include "pdf417_tables.h"
 #include "rs_prime.h"
+#include <immintrin.h>
 
 #include <algorithm>
 #include <array>
@@ -141,9 +142,33 @@ bool finish(const std::vector<Votes>& cell, int ecc, bool micro, PdfResult& out)
 
 void addPdfLines(std::vector<PdfLine>& all, const float* edges, int n, bool firstDark, float ox, float oy, float dx, float dy, unsigned formats, int starts, bool along) {
     if (n < 20 || n > 512) return;
-    float x[520]; const float L = std::sqrt(dx * dx + dy * dy);
+    float x[600]; uint32_t mark[18][2]; const float L = std::sqrt(dx * dx + dy * dy);
     for (int rev = 0; rev < 2; ++rev) {
         for (int i = 0; i < n; ++i) x[i] = rev ? -edges[n - 1 - i] : edges[i];
+        for (int i = n; i < n + 64; ++i) x[i] = 1e9f;
+        // Where a start or stop pattern or a row pattern could begin, eight places at a time: nearly all places drop out here.
+        for (int i = 0; i < n; i += 32) {
+            uint32_t a = 0, b = 0;
+            for (int k = 0; k < 32 && i + k < n; k += 8) {
+                const float* q = x + i + k; const __m256 x0 = _mm256_loadu_ps(q), w0 = _mm256_sub_ps(_mm256_loadu_ps(q + 1), x0), w1 = _mm256_sub_ps(_mm256_loadu_ps(q + 2), _mm256_loadu_ps(q + 1)), m0 = _mm256_mul_ps(_mm256_sub_ps(_mm256_loadu_ps(q + 8), x0), _mm256_set1_ps(1.f / 17.f));
+                const __m256 pdf = _mm256_and_ps(_mm256_cmp_ps(w0, _mm256_mul_ps(w1, _mm256_set1_ps(3.5f)), _CMP_GE_OQ), _mm256_and_ps(_mm256_cmp_ps(w0, _mm256_mul_ps(m0, _mm256_set1_ps(6.2f)), _CMP_GE_OQ), _mm256_cmp_ps(w0, _mm256_mul_ps(m0, _mm256_set1_ps(8.8f)), _CMP_LE_OQ)));
+                const __m256 x6 = _mm256_loadu_ps(q + 6), m = _mm256_mul_ps(_mm256_sub_ps(x6, x0), _mm256_set1_ps(.1f)), word = _mm256_sub_ps(_mm256_loadu_ps(q + 14), x6);
+                const __m256 row = _mm256_and_ps(_mm256_cmp_ps(word, _mm256_mul_ps(m, _mm256_set1_ps(15.5f)), _CMP_GE_OQ), _mm256_cmp_ps(word, _mm256_mul_ps(m, _mm256_set1_ps(18.5f)), _CMP_LE_OQ));
+                __m256 whole = _mm256_setzero_ps();                // for one of the four widths the pattern at the other end is in place as well
+                if (_mm256_movemask_ps(row)) for (int c = 0; c < 4; ++c) {
+                    static const int at[4] = {14, 22, 36, 44}; static const float far[4] = {17, 34, 61, 78}, slack[4] = {1.5f, 3, 5.7f, 7.2f};
+                    const __m256 e0 = _mm256_loadu_ps(q + at[c]), e6 = _mm256_loadu_ps(q + at[c] + 6), e7 = _mm256_loadu_ps(q + at[c] + 7), sign = _mm256_set1_ps(-0.f);
+                    const __m256 d = _mm256_andnot_ps(sign, _mm256_sub_ps(_mm256_sub_ps(e0, x6), _mm256_mul_ps(m, _mm256_set1_ps(far[c])))), g = _mm256_andnot_ps(sign, _mm256_sub_ps(_mm256_sub_ps(e6, e0), _mm256_mul_ps(m, _mm256_set1_ps(10))));
+                    whole = _mm256_or_ps(whole, _mm256_and_ps(_mm256_and_ps(_mm256_cmp_ps(d, _mm256_mul_ps(m, _mm256_set1_ps(slack[c])), _CMP_LE_OQ), _mm256_cmp_ps(g, _mm256_mul_ps(m, _mm256_set1_ps(1.2f)), _CMP_LE_OQ)), _mm256_cmp_ps(_mm256_sub_ps(e7, e6), _mm256_mul_ps(m, _mm256_set1_ps(2.2f)), _CMP_LE_OQ)));
+                }
+                a |= uint32_t(_mm256_movemask_ps(pdf)) << k; b |= uint32_t(_mm256_movemask_ps(_mm256_and_ps(row, whole))) << k;
+            }
+            mark[i / 32][0] = a; mark[i / 32][1] = b;
+        }
+        auto next = [&](int kind, int k, int k0) {  // next marked place of the same colour from k on, or n
+            const uint32_t same = 0x55555555u << k0; int w = k / 32; uint32_t v = k < n ? mark[w][kind] & same & (~0u << (k & 31)) : 0;
+            while (!v) { if (++w * 32 >= n) return n; v = mark[w][kind] & same; } return w * 32 + int(_tzcnt_u32(v));
+        };
         const float s = rev ? -1.f : 1.f; const bool dark0 = rev ? firstDark == bool(n & 1) : firstDark;  // colour after x[0]
         auto place = [&](PdfLine& q, float a, float b, float m) { q.x0 = ox + dx * s * a; q.y0 = oy + dy * s * a; q.x1 = ox + dx * s * b; q.y1 = oy + dy * s * b; q.dx = s * dx / L; q.dy = s * dy / L; q.module = m * L; q.along = along; };
         for (int inv = 0; inv < 2; ++inv) {
@@ -151,10 +176,8 @@ void addPdfLines(std::vector<PdfLine>& all, const float* edges, int n, bool firs
             if (!(starts >> (rev ? (n - 1 - k0) & 1 : k0) & 1)) continue;
             if (formats & formatBit(Format::PDF417)) {
                 float done = -1e9f;                               // stop pattern reached from a start pattern
-                for (int k = k0; k + 8 < n; k += 2) {
-                    if (x[k + 1] - x[k] < 3.5f * (x[k + 2] - x[k + 1])) continue;
-                    const float w0 = x[k + 1] - x[k], m0 = (x[k + 8] - x[k]) * (1.f / 17.f);
-                    if (w0 < 6.2f * m0 || w0 > 8.8f * m0) continue;
+                for (int k = next(0, k0, k0); k + 8 < n; k = next(0, k + 2, k0)) {
+                    const float m0 = (x[k + 8] - x[k]) * (1.f / 17.f);
                     const int c = codeword(x + k); if (c != kStart && c != kStop) continue;
                     const bool back = c == kStop; if (back && x[k] <= done) continue;
                     if (!back && k && x[k] - x[k - 1] < .8f * m0) continue;
@@ -178,10 +201,10 @@ void addPdfLines(std::vector<PdfLine>& all, const float* edges, int n, bool firs
                     all.push_back(q);
                 }
             }
-            if (formats & formatBit(Format::MicroPDF417)) for (int k = k0; k + 21 < n; k += 2) {
-                const float m = (x[k + 6] - x[k]) / 10.f; if (std::fabs(x[k + 14] - x[k + 6] - 17 * m) > 1.5f * m) continue;
+            if (formats & formatBit(Format::MicroPDF417)) for (int k = next(1, k0, k0); k + 21 < n; k = next(1, k + 2, k0)) {
+                const float m = (x[k + 6] - x[k]) * .1f;
                 if (k && x[k] - x[k - 1] < .7f * m) continue;
-                int left = 0;
+                const int left = rowPattern(x + k, T.side); if (left < 0) continue;  // hardly anything else passes
                 for (int cols = 1; cols <= 4; ++cols) {
                     const int groups = cols + (cols > 2); int at[6], end = k + 6, mid = 0; bool ok = true; PdfLine q; q.micro = true; q.fromStop = false; q.hasStop = true; q.n = 0; q.nVar = 0; q.inverse = inv != 0;
                     for (int g = 0; g < groups && ok; ++g) {      // the row pattern in the centre follows the first or the second word
@@ -191,8 +214,8 @@ void addPdfLines(std::vector<PdfLine>& all, const float* edges, int n, bool firs
                     }
                     if (!ok || end + 7 >= n || std::fabs(x[end + 6] - x[end] - 10 * m) > 1.2f * m || x[end + 7] - x[end + 6] > 2.2f * m) continue;
                     if (end + 8 < n && x[end + 8] - x[end + 7] < .7f * m) continue;
-                    if (!left) left = rowPattern(x + k, T.side); const int right = rowPattern(x + end, T.side), centre = mid ? rowPattern(x + mid, T.centre) : -1;
-                    if (left < 0 || right < 0) continue;
+                    const int right = rowPattern(x + end, T.side), centre = mid ? rowPattern(x + mid, T.centre) : -1;
+                    if (right < 0) continue;
                     for (int j = 0; j < q.n; ++j) { const int v = codeword(x + at[j]); q.value[j] = int16_t(v < 0 || v >= kStart ? -1 : v % kP); q.cluster[j] = int8_t(v < 0 || v >= kStart ? -1 : v / kP); }
                     for (int v = 0; v < 34 && q.nVar < 6; ++v) {
                         const uint8_t* V = kMicroPdf[v]; if (V[0] != cols) continue;

@@ -38,6 +38,11 @@ add_library(dm_decoder STATIC
   src/decoder/rs_ecc200.cpp src/decoder/dm_decoder.cpp src/decoder/gs1_parser.cpp
   src/decoder/linear_decoder.cpp src/decoder/databar.cpp src/decoder/pdf417.cpp src/decoder/postal.cpp src/decoder/maxicode.cpp src/decoder/hanxin.cpp src/decoder/dotcode.cpp src/decoder/anchor_codes.cpp src/decoder/qr_decoder.cpp)
 target_include_directories(dm_decoder PUBLIC src/decoder include)
+if(MSVC)
+  target_compile_options(dm_decoder PRIVATE /arch:AVX2)
+else()
+  target_compile_options(dm_decoder PRIVATE -mavx2 -mbmi)
+endif()
 
 # --- CUDA pipeline ---
 if(EXISTS ${CMAKE_SOURCE_DIR}/src/pipeline.cu)
