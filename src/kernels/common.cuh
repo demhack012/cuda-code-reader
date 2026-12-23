@@ -28,7 +28,7 @@ inline constexpr int kMaxScans = 640;           // barcode scan lines per frame
 inline constexpr int kMaxStrips = 256, kMaxDense = 7 * kMaxStrips, kMaxDenseOut = 896;  // closer lines through stacked codes: tried, returned
 inline constexpr int kMaxScanEdges = 512;       // edges kept per scan line
 inline constexpr int kEdgePool = 1 << 17;       // edge positions returned per frame
-inline constexpr int kMaxFinders = 1024, kMaxUnique = 192, kMaxQr = 160, kMaxQrOut = 96, kMaxBulls = 256, kMaxTargets = 192;
+inline constexpr int kMaxFinders = 1024, kMaxUnique = 192, kMaxQr = 160, kMaxQrOut = 96, kMaxBulls = 256, kMaxTargets = 192, kMaxDots = 6000;
 
 inline constexpr int kQrStride = (dm::kQrMaxModules + 15) & ~15;  // samples are copied 16 bytes at a time
 
@@ -51,7 +51,7 @@ struct CandOut {
     int rank;
     int miss;            // damaged arm: 0 none, 1 bottom row, 2 left column of the sampled grid
 };
-struct Counters { int seeds, raw, segs, pairs, lc, pool, refined, cand, fits, scans, scanOut, edges, finders, unique, qr, qrOut, qrPool, bulls, bundles, strips, dense, denseOut, targets, jobs[6]; };
+struct Counters { int seeds, raw, segs, pairs, lc, pool, refined, cand, fits, scans, scanOut, edges, finders, unique, qr, qrOut, qrPool, bulls, bundles, strips, dense, denseOut, targets, dots, jobs[6]; };
 
 struct Scan { float2 p, d; int level; };                                 // point inside a barcode and unit scan direction, level pixels
 struct Bundle { float2 c; float len; int level; float xx, yy, xy; float2 d; int words; float taps; };     // line through a stacked code: middle, length, sum of tensors
@@ -93,7 +93,8 @@ struct Params {
     uint16_t* outEdges;
     int* done;       // mapped host memory: finished: [0] scan lines, [1] QR branch, [2] dense lines
     Finder* finders; Finder* unique; QrCand* qr; uint8_t* qrScratch; QrOut* outQr; uint8_t* outQrPool;
-    Finder* bulls; const AnchorTables* anchors; int anchorKinds;  // kinds: 1 Micro QR, 2 rMQR, 4 Aztec, 8 MaxiCode, 16 Han Xin
+    Finder* bulls; const AnchorTables* anchors; int anchorKinds;  // kinds: 1 Micro QR, 2 rMQR, 4 Aztec, 8 MaxiCode, 16 Han Xin, 32 DotCode
+    float4* outDots;     // mapped host memory: x, y, radius (negative: light dot); radius 0: nothing emitted
     Finder* outTargets;  // mapped host memory: targets that the CPU reads itself; mu = 0: nothing emitted
 };
 

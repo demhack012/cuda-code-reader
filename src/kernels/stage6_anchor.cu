@@ -138,6 +138,38 @@ __global__ void kHanXin(Params P) {
     if (ok && k < kMaxTargets) P.outTargets[k] = F;
 }
 
+// DotCode: one thread per pixel of a level, looks for small round spots with light all around.
+__global__ void kDots(Params P, int l) {
+    const int id = blockIdx.x * blockDim.x + threadIdx.x, w = P.w[l], x = id % w, y = id / w; bool ok = false; float4 out = {};
+    if (x > 3 && y > 3 && x < w - 4 && y < P.h[l] - 4) {
+        const float2 p = make_float2(x + .5f, y + .5f); const float v = px(P, l, p);
+        for (int way = 0; way < 2 && !ok; ++way) {
+            const float sg = way ? -1.f : 1.f; int around = 0;
+            for (int k = 0; k < 8; ++k) around += sg * (px(P, l, p + make_float2(cosf(.7853982f * k), sinf(.7853982f * k)) * 3.6f) - v) > 12.f;
+            if (around < 4) continue;
+            auto smooth = [&](float2 q) { return sg * (px(P, l, q + make_float2(-.5f, -.5f)) + px(P, l, q + make_float2(.5f, -.5f)) + px(P, l, q + make_float2(-.5f, .5f)) + px(P, l, q + make_float2(.5f, .5f))); };
+            const float s = smooth(p); bool lowest = true;
+            for (int k = 0; k < 9 && lowest; ++k) if (k != 4) { const float o = smooth(p + make_float2(float(k % 3 - 1), float(k / 3 - 1))); lowest = k < 4 ? s < o : s <= o; }
+            if (!lowest) continue;
+            float g[16][11], light = 0; const float dark = .25f * s; bool some = true;
+            for (int d = 0; d < 16; ++d) {
+                const float2 dir = make_float2(cosf(.392699f * d), sinf(.392699f * d)); float hi = -1e9f;
+                for (int k = 0; k < 11; ++k) { g[d][k] = sg * px(P, l, p + dir * (.5f + .5f * k)); hi = fmaxf(hi, g[d][k]); } light += hi;
+            }
+            light /= 16.f; if (light - dark < 14.f) continue;
+            const float thr = .5f * (dark + light); float sum = 0, lo = 99.f, hi = 0; float2 shift = {}; int found = 0;
+            for (int d = 0; d < 16 && some; ++d) {
+                int k = 0; while (k < 8 && g[d][k] < thr) ++k; if (k == 8) continue;
+                const float before = k ? g[d][k - 1] : dark, r = .5f * k + .5f * (thr - before) / fmaxf(g[d][k] - before, 1.f); ++found; sum += r; lo = fminf(lo, r); hi = fmaxf(hi, r); shift = shift + make_float2(cosf(.392699f * d), sinf(.392699f * d)) * r;
+            }
+            const float r = sum / fmaxf(1.f, float(found));
+            if (found < 12 || r < .8f || r > 3.3f || (l < 2 && r > 2.7f) || hi > 2.4f * fmaxf(lo, .5f)) continue;
+            const float2 c = found == 16 ? p + shift * .125f : p; const float f = float(1 << l); out = make_float4(c.x * f, c.y * f, sg * r * f, 0); ok = true;
+        }
+    }
+    const int k = warpAppend(ok, &P.cnt->dots); if (ok && k < kMaxDots) P.outDots[k] = out;
+}
+
 // The rings look alike along the diagonal, so the axes are where they are narrowest (see kAxes). One warp per bullseye.
 __global__ void kBullAxes(Params P) {
     const int i = blockIdx.x * (blockDim.x / 32) + (threadIdx.x >> 5), lane = threadIdx.x & 31;
@@ -362,6 +394,7 @@ void launchAnchors(const Params& P, cudaStream_t s) {
     if (!P.anchorKinds) return;
     if (P.anchorKinds & 8) kRings<<<kMaxSeeds / 256, 256, 0, s>>>(P);
     if (P.anchorKinds & 16) kHanXin<<<kMaxSeeds / 256, 256, 0, s>>>(P);
+    if (P.anchorKinds & 32) for (int l = 0; l < 3; ++l) kDots<<<(P.w[l] * P.h[l] + 255) / 256, 256, 0, s>>>(P, l);
     if (!(P.anchorKinds & 7)) return;
     if (P.anchorKinds & 4) { kBulls<<<kMaxSeeds / 256, 256, 0, s>>>(P); kBullAxes<<<kMaxBulls / 8, 256, 0, s>>>(P); }
     kAnchors<<<kMaxUnique + kMaxBulls, kAThreads, 0, s>>>(P);

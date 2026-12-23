@@ -5,6 +5,7 @@
 #include "postal.h"
 #include "maxicode.h"
 #include "hanxin.h"
+#include "dotcode.h"
 #include "linear_decoder.h"
 #include "qr_decoder.h"
 
@@ -298,12 +299,27 @@ static void testHanXin() {
     int wrong = 0; for (int it = 0; it < 20000; ++it) { uint8_t m[31 * 31]; for (auto& x : m) x = uint8_t(rnd(0, 1)); wrong += decodeHanXinModules(m, 23 + 2 * (it % 5), R); }
     printf("  Han Xin              %d of %d\n", ok, n); CHECK(!wrong, "random modules decode");
 }
+static void testDot() {
+    int ok = 0, n = 0; std::string any; for (int c = 1; c < 256; ++c) any += char(c);
+    for (int it = 0; it < 6000; ++it) {
+        const int kind = it % 6; std::string t; const int len = it % 50 == 0 ? rnd(100, 700) : rnd(3, 60);
+        if (kind == 0) t = text(len, DIG); else if (kind == 1) t = text(len, UP); else if (kind == 2) t = text(len, ANY + " \t\x1D"); else if (kind == 3) t = text(len, any);
+        else if (kind == 4) { const char* head[] = {"05\x1D", "06\x1D", "12\x1D", "31"}; t = std::string("[)>\x1E") + head[it / 6 % 4] + text(len, UP + "\x1D") + (it / 6 % 4 < 3 ? "\x1E" : "") + "\x04"; }
+        else for (int k = 0; k < 6; ++k) t += k & 1 ? text(rnd(1, 9), any) : text(rnd(1, 15), DIG);
+        Zint z; if (!zint(115, t, z, 0, -1, it % 4 ? 0 : rnd(12, 60))) continue;
+        std::vector<uint8_t> m(z.m); for (int k = z.rows * z.cols > 500 ? rnd(0, 3) : 0; k--;) { const int y = rnd(0, z.rows - 1), x = 2 * rnd(0, z.cols / 2 - 1) + (y & 1); if (x < z.cols) m[y * z.cols + x] ^= 1; }
+        ++n; const bool good = decodeDotModules(m.data(), z.cols, z.rows, R) && R.text() == t; ok += good; CHECK(good, "DotCode kind %d length %d, %d x %d", kind, int(t.size()), z.cols, z.rows);
+    }
+    int wrong = 0; for (int it = 0; it < 100000; ++it) { uint8_t m[900]; const int w = rnd(5, 25), h = rnd(5, 24) / 2 * 2 + !(w & 1); for (auto& v : m) v = uint8_t(rnd(0, 1)); wrong += decodeDotModules(m, w, h, R); }
+    printf("  DotCode              %d of %d; random dots that decode: %d of 100000\n", ok, n, wrong); CHECK(wrong < 2, "random dots decode");
+}
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     testRs();     printf("qr rs: %d checks, %d failures\n", g_checks, g_fail);
     testQr();     printf("+qr: %d checks, %d failures\n", g_checks, g_fail);
     testLinear(); printf("+linear: %d checks, %d failures\n", g_checks, g_fail);
     testPdf(); printf("+PDF417: %d checks, %d failures\n", g_checks, g_fail);
+    testDot(); printf("+DotCode: %d checks, %d failures\n", g_checks, g_fail);
     testHanXin(); printf("+Han Xin: %d checks, %d failures\n", g_checks, g_fail);
     testMaxi(); printf("+MaxiCode: %d checks, %d failures\n", g_checks, g_fail);
     testPostal(); printf("+postal: %d checks, %d failures\n", g_checks, g_fail);

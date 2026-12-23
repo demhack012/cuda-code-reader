@@ -36,7 +36,7 @@ FetchContent_MakeAvailable(zxing)
 # --- host decoder ---
 add_library(dm_decoder STATIC
   src/decoder/rs_ecc200.cpp src/decoder/dm_decoder.cpp src/decoder/gs1_parser.cpp
-  src/decoder/linear_decoder.cpp src/decoder/databar.cpp src/decoder/pdf417.cpp src/decoder/postal.cpp src/decoder/maxicode.cpp src/decoder/hanxin.cpp src/decoder/anchor_codes.cpp src/decoder/qr_decoder.cpp)
+  src/decoder/linear_decoder.cpp src/decoder/databar.cpp src/decoder/pdf417.cpp src/decoder/postal.cpp src/decoder/maxicode.cpp src/decoder/hanxin.cpp src/decoder/dotcode.cpp src/decoder/anchor_codes.cpp src/decoder/qr_decoder.cpp)
 target_include_directories(dm_decoder PUBLIC src/decoder include)
 
 # --- CUDA pipeline ---

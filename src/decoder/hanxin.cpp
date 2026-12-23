@@ -76,7 +76,7 @@ bool message(const std::vector<uint8_t>& data, DecodeResult& o) {
             }
         } else if (mode == 6) { for (;;) { if (b.left() < 15) return false; const int v = b.get(15); if (v == 32767) break; const int c = v % 190; two(0x81 + v / 190, c < 63 ? 0x40 + c : 0x41 + c); } }
         else if (mode == 7) { if (b.left() < 21) return false; const int v = b.get(21); two(0x81 + v / 12600, 0x30 + v / 1260 % 10); two(0x81 + v / 10 % 126, 0x30 + v % 10); }
-        else if (mode == 8) { if (b.left() < 8) return false; const int a = b.get(8), more = a < 128 ? 0 : a < 192 ? 8 : 16; if (b.left() < more) return false; b.get(more); }  // bytes are returned as they are
+        else if (mode == 8) { if (b.left() < 8) return false; const int a = b.get(8), more = a < 128 ? 0 : a < 192 ? 8 : 16; if (b.left() < more) return false; o.eci = a < 128 ? a : (a < 192 ? a & 63 : a & 31) << more | b.get(more); }  // bytes are returned as they are
         else return false;
     }
     return !full && o.payloadLen > 0;

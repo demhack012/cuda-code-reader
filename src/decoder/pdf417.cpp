@@ -1,5 +1,6 @@
 #include "pdf417.h"
 #include "pdf417_tables.h"
+#include "rs_prime.h"
 
 #include <algorithm>
 #include <array>
@@ -15,7 +16,6 @@ constexpr int kStart = 3 * 929, kStop = kStart + 1, kP = 929;
 struct Tables {
     std::vector<int16_t> word = std::vector<int16_t>(1 << 18, -1);
     std::array<int8_t, 4096> side, centre;                    // row address patterns by four such distances, 1..52
-    std::array<int, 2 * kP> ex{}; std::array<int, kP> lg{};
     static int key(const int* w) { int k = 0; for (int j = 0; j < 6; ++j) k = k << 3 | (w[j] + w[j + 1] - 2); return k; }
     static int runs(unsigned bits, int len, int* w) { int n = 0; for (int i = len - 1, last = -1; i >= 0; --i) { const int b = bits >> i & 1; if (b != last) w[n++] = 0; ++w[n - 1]; last = b; } return n; }
     Tables() {
@@ -27,10 +27,10 @@ struct Tables {
             auto put = [&](std::array<int8_t, 4096>& t) { int k = 0; for (int j = 0; j < 4; ++j) k = k << 3 | (w[j] + w[j + 1] - 2); t[k] = int8_t(i + 1); };
             runs(kRapSide[i], 10, w); put(side); runs(kRapCentre[i], 10, w); put(centre);
         }
-        for (int i = 0, x = 1; i < kP - 1; ++i) { ex[i] = ex[i + kP - 1] = x; lg[x] = i; x = x * 3 % kP; }
     }
 };
 const Tables T;
+const RsPrime F(kP);
 
 // x[0..8]: edges of eight elements, the first one dark. Returns cluster * 929 + codeword, kStart, kStop or -1.
 int codeword(const float* x) {
@@ -47,38 +47,6 @@ int rowPattern(const float* x, const std::array<int8_t, 4096>& t) {
     const float im = 10.f / (x[6] - x[0]); int k = 0;
     for (int j = 0; j < 4; ++j) { const float e = (x[j + 2] - x[j]) * im; const int r = int(e + .5f); if (r < 2 || r > 9 || std::fabs(e - r) > .45f) return -1; k = k << 3 | (r - 2); }
     return t[k];
-}
-
-// Reed-Solomon over GF(929), roots 3^1..3^ecc. bad: known bad words. Returns the number of corrected words or -1.
-int rsDecode(std::vector<int>& a, int ecc, const std::vector<int>& bad, int spare) {
-    const int n = int(a.size()), e = int(bad.size()); const auto& ex = T.ex; const auto& lg = T.lg;
-    if (e > ecc - spare) return -1;
-    auto mul = [&](int x, int y) { return x && y ? ex[lg[x] + lg[y]] : 0; }; auto inv = [&](int x) { return ex[(kP - 1 - lg[x]) % (kP - 1)]; };
-    std::vector<int> S(ecc); bool any = false;
-    for (int j = 0; j < ecc; ++j) { int s = 0; const int r = ex[j + 1]; for (int i = 0; i < n; ++i) s = (mul(s, r) + a[i]) % kP; S[j] = s; any |= s != 0; }
-    if (!any) return 0;
-    std::vector<int> C(ecc + 2), B, D; C[0] = 1;
-    for (int p : bad) { const int X = ex[(n - 1 - p) % (kP - 1)]; for (int i = ecc; i > 0; --i) C[i] = (C[i] + kP - mul(C[i - 1], X)) % kP; }
-    B = C; int L = e, m = 1, b = 1;
-    for (int k = e; k < ecc; ++k) {
-        int d = 0; for (int i = 0; i <= L; ++i) d += mul(C[i], S[k - i]); d %= kP;
-        if (!d) { ++m; continue; }
-        const int q = mul(d, inv(b)); D = C;
-        for (int i = 0; i + m < ecc + 2; ++i) C[i + m] = (C[i + m] + kP - mul(q, B[i])) % kP;
-        if (2 * L <= k + e) { L = k + 1 + e - L; B = D; b = d; m = 1; } else ++m;
-    }
-    if (2 * (L - e) + e > ecc - spare) return -1;
-    std::vector<int> om(ecc); for (int i = 0; i < ecc; ++i) { int s = 0; for (int j = 0; j <= std::min(i, L); ++j) s += mul(C[j], S[i - j]); om[i] = s % kP; }
-    int found = 0, changed = 0;
-    for (int p = 0; p < n; ++p) {
-        const int x = ex[(kP - 1 - (n - 1 - p) % (kP - 1)) % (kP - 1)]; int v = 0; for (int i = L; i >= 0; --i) v = (mul(v, x) + C[i]) % kP;
-        if (v) continue;
-        int o = 0, d = 0; for (int i = ecc - 1; i >= 0; --i) o = (mul(o, x) + om[i]) % kP;
-        for (int i = L; i >= 1; --i) d = (mul(d, x) + i * C[i]) % kP;
-        if (!d) return -1;
-        ++found; const int y = mul(o, inv(d)); if (y) { a[p] = (a[p] + y) % kP; ++changed; }   // error = -omega / lambda'
-    }
-    return found == L ? changed : -1;
 }
 
 struct Text {
@@ -163,7 +131,7 @@ bool finish(const std::vector<Votes>& cell, int ecc, bool micro, PdfResult& out)
     }
     const int spare = std::min(ecc, micro ? 3 : 2);
     if (seen < N - ecc + spare) return false;
-    const int fixed = rsDecode(w, ecc, bad, spare); if (fixed < 0) return false;
+    const int fixed = F.decode(w, ecc, bad, spare); if (fixed < 0) return false;
     if (!micro && w[0] != N - ecc) return false;                  // the first word counts the data words
     if (!message(w.data() + !micro, N - ecc - !micro, micro, *out.message)) return false;
     out.message->correctedCw = fixed; out.message->erasuresUsed = int(bad.size()); return true;

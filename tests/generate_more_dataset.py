@@ -89,6 +89,16 @@ def draw_hexagons(m):
         cv2.fillPoly(big, [np.int32([pt(x + dx, y + dy) for dx, dy in ((0, -.57735), (.5, -.288675), (.5, .288675), (0, .57735), (-.5, .288675), (-.5, -.288675))])], 1., cv2.LINE_AA, 4)
     for k in range(5, -1, -1): cv2.circle(big, pt(14.5, m.shape[0] / 2), int((.57735 + .78453 * k) * K * 16), float(k % 2), -1, cv2.LINE_AA, 4)
     return big, K, 0
+class DotSymbol:
+    """DotCode places, drawn as round dots."""
+    def __init__(self, m, size): self.m, self.size, self.shape = m, size, m.shape
+def dotcode(rng):
+    t = g.rtext(rng, int(rng.integers(5, 60)), [DIG, AN, AN + AN.lower() + ".,:-/"][rng.integers(3)]); m, _ = z.encode(115, t)
+    return DotSymbol(m, float(rng.uniform(.75, .95))), t.encode(), False
+def draw_dots(m):
+    K = 20; big = np.zeros((m.shape[0] * K, m.shape[1] * K), np.float32)
+    for r, c in zip(*np.nonzero(m.m)): cv2.circle(big, (int((c * K + K / 2 - .5) * 16), int((r * K + K / 2 - .5) * 16)), int(K / 2 * m.size * 16), 1., -1, cv2.LINE_AA, 4)
+    return big, K, 0
 def sized(sym, sizes, lo, hi):
     """Matrix type with a random size option; content that does not fit is drawn again."""
     def draw(rng):
@@ -124,6 +134,7 @@ KINDS = {
     "kix": (postal(90, same(AN, 7, 8, 9)), 6, 5.),
     "japanpost": (postal(76, same(DIG + "-", 7, 10, 14)), 6, 5.),
     "auspost": (postal(63, lambda r: (lambda t: (t, "11" + t))(g.rtext(r, 8, DIG))), 6, 5.),
+    "dotcode": (dotcode, 3, 9.),
     "hanxin": (sized(116, (0,), 5, 120), 2, 9.),
     "maxicode": (maxicode, 1, 9.),
     "dmre": (dmre, 1, 9.),
@@ -136,7 +147,7 @@ KINDS = {
     "pharmacode": (bars(51, lambda r: str(r.integers(64, 131071))), 10, 6.),
 }
 base_symbol, base_render = g.make_symbol, g.render_symbol
-def render_symbol(rng, m, s): return draw_hexagons(m) if isinstance(m, HexSymbol) else base_render(rng, m, s)
+def render_symbol(rng, m, s): return draw_hexagons(m) if isinstance(m, HexSymbol) else draw_dots(m) if isinstance(m, DotSymbol) else base_render(rng, m, s)
 def make_symbol(rng, size):
     if not isinstance(size, str): return base_symbol(rng, size)
     for _ in range(50):

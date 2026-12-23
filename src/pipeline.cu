@@ -7,6 +7,7 @@
 #include "postal.h"
 #include "maxicode.h"
 #include "hanxin.h"
+#include "dotcode.h"
 #include "linear_decoder.h"
 #include "qr_decoder.h"
 
@@ -37,7 +38,7 @@ const Stage kMatrix[] = {{"2a refine seeds", launchRefine},
 
 const Stage kLinear[] = {{"4a scan seeds", launchScanSeeds}, {"4b scan lines", launchScans}, {"4c signal", launchScansDone}, {"4d dense lines", launchDense}, {"4e signal", launchDenseDone}};
 const Stage kQr[] = {{"5a finders", launchFinders}, {"5b groups", launchQrGroup}, {"5c QR fit+sample", launchQrFit}, {"5d single targets", launchAnchors}, {"5e signal", launchQrDone}};
-constexpr unsigned kDmBit = dm::formatBit(dm::Format::DataMatrix), kQrBit = dm::formatBit(dm::Format::QRCode), kTargetBits = kQrBit | dm::kAnchorFormats | dm::formatBit(dm::Format::MaxiCode) | dm::formatBit(dm::Format::HanXin), kLinearBits = dm::kLinearFormats, kPairBits = dm::formatBit(dm::Format::DataBar) | dm::formatBit(dm::Format::DataBarExpanded);
+constexpr unsigned kDmBit = dm::formatBit(dm::Format::DataMatrix), kQrBit = dm::formatBit(dm::Format::QRCode), kTargetBits = kQrBit | dm::kAnchorFormats | dm::formatBit(dm::Format::MaxiCode) | dm::formatBit(dm::Format::HanXin) | dm::formatBit(dm::Format::DotCode), kLinearBits = dm::kLinearFormats, kPairBits = dm::formatBit(dm::Format::DataBar) | dm::formatBit(dm::Format::DataBarExpanded);
 
 // Second pass over the edges already on the device, only for frames with too few codes.
 const Stage kRecovery[] = {{"R arms", launchArms}, {"R size", launchArmSize}, {"R fit+sample", launchFit}};
@@ -67,7 +68,7 @@ struct Slot {
     CandOut* cand = nullptr;
     uint8_t* pool = nullptr;
     Counters* cnt = nullptr;
-    Finder* targets = nullptr; QrOut* qr = nullptr; uint8_t* qrPool = nullptr;
+    Finder* targets = nullptr; float4* dots = nullptr; QrOut* qr = nullptr; uint8_t* qrPool = nullptr;
     ScanOut* scan = nullptr; uint16_t* edges = nullptr;
     volatile int* done = nullptr;
     FrameResult result;
@@ -104,6 +105,7 @@ struct PipelineContext::Impl {
         for (int i = 0; i < kMaxCand; ++i) s.cand[i].sizeIdx = -1;
         for (int i = 0; i < kMaxQrOut; ++i) s.qr[i].dim = 0;
         for (int i = 0; i < kMaxTargets; ++i) s.targets[i].mu = 0;
+        for (int i = 0; i < kMaxDots && s.dots[i].z != 0; ++i) s.dots[i].z = 0;
         for (int i = 0; i < kMaxScans + kMaxDenseOut; ++i) s.scan[i].n = 0;
     }
     unsigned formats = kDefaultFormats;
@@ -187,6 +189,7 @@ void PipelineContext::Impl::init(Slot& s) {
     CU(cudaHostAlloc(&s.scan, sizeof(ScanOut) * (kMaxScans + kMaxDenseOut), cudaHostAllocMapped)); CU(cudaHostGetDevicePointer((void**)&P.outScan, s.scan, 0));
     CU(cudaHostAlloc(&s.edges, sizeof(uint16_t) * kEdgePool, cudaHostAllocMapped)); CU(cudaHostGetDevicePointer((void**)&P.outEdges, s.edges, 0));
     CU(cudaHostAlloc(&s.qr, sizeof(QrOut) * kMaxQrOut, cudaHostAllocMapped)); CU(cudaHostGetDevicePointer((void**)&P.outQr, s.qr, 0));
+    CU(cudaHostAlloc(&s.dots, sizeof(float4) * kMaxDots, cudaHostAllocMapped)); CU(cudaHostGetDevicePointer((void**)&P.outDots, s.dots, 0)); std::memset(s.dots, 0, sizeof(float4) * kMaxDots);
     CU(cudaHostAlloc(&s.targets, sizeof(Finder) * kMaxTargets, cudaHostAllocMapped)); CU(cudaHostGetDevicePointer((void**)&P.outTargets, s.targets, 0));
     CU(cudaHostAlloc(&s.qrPool, kPool, cudaHostAllocMapped)); CU(cudaHostGetDevicePointer((void**)&P.outQrPool, s.qrPool, 0));
     CU(cudaHostAlloc((void**)&s.done, 3 * sizeof(int), cudaHostAllocMapped)); CU(cudaHostGetDevicePointer((void**)&P.done, (void*)s.done, 0)); s.done[0] = s.done[1] = s.done[2] = 0;
@@ -222,7 +225,7 @@ void PipelineContext::Impl::run(Slot& s, bool host) {
 
 void PipelineContext::Impl::capture(Slot& s) {
     releaseGraphs(s);
-    s.P.anchorKinds = !!(formats & dm::formatBit(dm::Format::MicroQRCode)) | !!(formats & dm::formatBit(dm::Format::RMQRCode)) << 1 | !!(formats & dm::formatBit(dm::Format::Aztec)) << 2 | !!(formats & dm::formatBit(dm::Format::MaxiCode)) << 3 | !!(formats & dm::formatBit(dm::Format::HanXin)) << 4; s.P.anchors = anchors;
+    s.P.anchorKinds = !!(formats & dm::formatBit(dm::Format::MicroQRCode)) | !!(formats & dm::formatBit(dm::Format::RMQRCode)) << 1 | !!(formats & dm::formatBit(dm::Format::Aztec)) << 2 | !!(formats & dm::formatBit(dm::Format::MaxiCode)) << 3 | !!(formats & dm::formatBit(dm::Format::HanXin)) << 4 | !!(formats & dm::formatBit(dm::Format::DotCode)) << 5; s.P.anchors = anchors;
     s.P.stacked = !!(formats & dm::kStackedFormats);
     s.P.minScanEdges = formats & dm::formatBit(dm::Format::Pharmacode) ? 12 : formats & kPairBits ? 16 : 24;
     for (int k = 0; k < 3; ++k) {
@@ -254,7 +257,7 @@ PipelineContext::~PipelineContext() {
         for (int l = 0; l < kLevels; ++l) { cudaDestroyTextureObject(s.P.tex[l]); cudaDestroySurfaceObject(s.P.surf[l]); cudaFreeArray(s.arr[l]); }
         cudaFree(s.dev);
         for (void* p : s.devMem) cudaFree(p);
-        cudaFreeHost(s.host); cudaFreeHost(s.cand); cudaFreeHost(s.pool); cudaFreeHost(s.cnt); cudaFreeHost(s.qr); cudaFreeHost(s.qrPool); cudaFreeHost(s.targets); cudaFreeHost(s.scan); cudaFreeHost(s.edges); cudaFreeHost((void*)s.done);
+        cudaFreeHost(s.host); cudaFreeHost(s.cand); cudaFreeHost(s.pool); cudaFreeHost(s.cnt); cudaFreeHost(s.qr); cudaFreeHost(s.qrPool); cudaFreeHost(s.targets); cudaFreeHost(s.dots); cudaFreeHost(s.scan); cudaFreeHost(s.edges); cudaFreeHost((void*)s.done);
     }
 }
 
@@ -389,6 +392,14 @@ const dm::GrayImage& PipelineContext::Impl::image(Slot& s) {
 
 // Types whose target the GPU finds and whose modules are read here.
 void PipelineContext::Impl::decodeTargets(Slot& s) {
+    if (formats & dm::formatBit(dm::Format::DotCode)) {
+        std::vector<dm::Dot> dots; std::vector<dm::DotCodeResult> found; for (int i = 0; i < kMaxDots && s.dots[i].z != 0; ++i) dots.push_back({s.dots[i].x, s.dots[i].y, std::fabs(s.dots[i].z), s.dots[i].z < 0});
+        dm::findDotCodes([&]() -> const dm::GrayImage& { return image(s); }, dots, found);
+        for (const dm::DotCodeResult& f : found) {
+            if (covered(f.quad)) continue;
+            Detection d; d.message = f.message; std::memcpy(d.quad, f.quad, sizeof d.quad); d.rows = f.height; d.cols = f.width; d.inverse = f.inverse; d.mirrored = f.message.mirrored; d.finder = 1; result->codes.push_back(d);
+        }
+    }
     if (!(formats & (dm::formatBit(dm::Format::MaxiCode) | dm::formatBit(dm::Format::HanXin)))) return;
     std::vector<dm::HanXinCorner> corners;
     for (int i = 0; i < kMaxTargets; ++i) {
