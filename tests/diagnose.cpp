@@ -1,6 +1,6 @@
 // usage: diagnose <corpus> [category] [overlay dir]   (overlays: see overlay.py)
 // For every missed code: which stage lost it? Truth is used only here, after the pipeline ran.
-#include "cuda_gs1_dm.h"
+#include "cuda_code_reader.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -9,7 +9,7 @@
 #include <map>
 #include <sstream>
 #include <string>
-using namespace cuda_gs1_dm;
+using namespace cuda_code_reader;
 struct T { std::string hex; int r, c; float px, q[8]; };
 static float D(float ax, float ay, float bx, float by) { return std::hypot(ax - bx, ay - by); }
 int main(int argc, char** argv) {

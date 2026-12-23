@@ -1,4 +1,4 @@
-// Public API: GS1 DataMatrix (ISO/IEC 16022 ECC 200) detection and decoding on CUDA.
+// Public API: detection and decoding of DataMatrix, QR and linear codes on CUDA.
 #pragma once
 #include "dm_decoder.h"
 
@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-namespace cuda_gs1_dm {
+namespace cuda_code_reader {
 
 using dm::Format;
 constexpr unsigned kAllFormats = 0xFF;
@@ -86,4 +86,4 @@ private:
     std::unique_ptr<Impl> d;
 };
 
-}  // namespace cuda_gs1_dm
+}  // namespace cuda_code_reader

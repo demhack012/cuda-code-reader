@@ -1,4 +1,4 @@
-# GS1 DataMatrix detector/decoder on CUDA: engineering report
+# CUDA code reader: engineering report
 
 2026-12-23. Raw output behind every table is in `results/`.
 

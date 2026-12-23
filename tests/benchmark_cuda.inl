@@ -2,19 +2,19 @@
 static std::vector<Det> runCuda(const uint8_t*, int, int, double&) { return {}; }
 static int latencyCuda(const std::string&, const std::vector<Frame>&, int) { return 0; }
 #else
-using cuda_gs1_dm::PipelineContext;
+using cuda_code_reader::PipelineContext;
 static PipelineContext& ctxFor(int w, int h) {
     static std::map<std::pair<int, int>, std::unique_ptr<PipelineContext>> m;
     auto& p = m[{w, h}];
     if (!p) { p = std::make_unique<PipelineContext>(w, h, 2); if (std::getenv("DM_RECOVER")) p->setRecovery(std::atoi(std::getenv("DM_RECOVER")));
-        const unsigned D = cuda_gs1_dm::formatBit(cuda_gs1_dm::Format::DataMatrix), Q = cuda_gs1_dm::formatBit(cuda_gs1_dm::Format::QRCode);
-        p->setFormats(g_formats == "dm" ? D : g_formats == "qr" ? Q : g_formats == "linear" ? cuda_gs1_dm::kAllFormats & ~(D | Q) : cuda_gs1_dm::kAllFormats); }  // see setRecovery
+        const unsigned D = cuda_code_reader::formatBit(cuda_code_reader::Format::DataMatrix), Q = cuda_code_reader::formatBit(cuda_code_reader::Format::QRCode);
+        p->setFormats(g_formats == "dm" ? D : g_formats == "qr" ? Q : g_formats == "linear" ? cuda_code_reader::kAllFormats & ~(D | Q) : cuda_code_reader::kAllFormats); }  // see setRecovery
     return *p;
 }
 static void stage(PipelineContext& c, int slot, const uint8_t* img, int w, int h) {
     for (int y = 0; y < h; ++y) std::memcpy(c.hostInput(slot) + size_t(y) * c.hostPitch(), img + size_t(y) * w, w);
 }
-static cuda_gs1_dm::FrameStats g_stats;
+static cuda_code_reader::FrameStats g_stats;
 static std::vector<Det> runCuda(const uint8_t* img, int w, int h, double& us) {
     PipelineContext& c = ctxFor(w, h);
     stage(c, 0, img, w, h);

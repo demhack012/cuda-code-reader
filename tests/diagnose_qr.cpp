@@ -1,12 +1,12 @@
 // usage: diagnose_qr <corpus> [category]   For every missed QR code: which finders were found, and did a grid come out?
-#include "cuda_gs1_dm.h"
+#include "cuda_code_reader.h"
 #include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <map>
 #include <sstream>
 #include <string>
-using namespace cuda_gs1_dm;
+using namespace cuda_code_reader;
 int main(int argc, char** argv) {
     const std::string dir = argv[1], only = argc > 2 ? argv[2] : ""; std::ifstream f(dir + "/manifest.tsv"); std::string l;
     struct T { std::string hex; int r, c; float px, q[8]; }; struct Fr { std::string file, cat; int w, h; std::vector<T> t; }; std::vector<Fr> fs;

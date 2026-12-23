@@ -2,7 +2,7 @@
 // The engines only ever receive (img, width, height, pitch); truth is used for scoring alone.
 #include "ReadBarcode.h"
 #ifdef HAVE_CUDA_PIPELINE
-#include "cuda_gs1_dm.h"
+#include "cuda_code_reader.h"
 #endif
 
 #include "realtime.h"

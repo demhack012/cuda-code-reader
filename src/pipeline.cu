@@ -1,5 +1,5 @@
 // Buffers, texture binding, CUDA graph capture, streaming slots and host-side decoding.
-#include "cuda_gs1_dm.h"
+#include "cuda_code_reader.h"
 #include "kernels/common.cuh"
 #include "linear_decoder.h"
 #include "qr_decoder.h"
@@ -15,7 +15,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace cuda_gs1_dm {
+namespace cuda_code_reader {
 using namespace dmgpu;
 
 #define CU(x) do { cudaError_t e_ = (x); if (e_ != cudaSuccess) throw std::runtime_error(std::string(#x " failed: ") + cudaGetErrorString(e_)); } while (0)
@@ -529,4 +529,4 @@ std::vector<uint8_t> PipelineContext::debugLevel(int slot, int l, int& w, int& h
     std::vector<uint8_t> v(size_t(w) * h); CU(cudaMemcpy2DFromArray(v.data(), w, d->slots[slot].arr[l], 0, 0, w, h, cudaMemcpyDeviceToHost)); return v;
 }
 
-}  // namespace cuda_gs1_dm
+}  // namespace cuda_code_reader

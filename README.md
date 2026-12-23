@@ -105,14 +105,14 @@ and Git. The first build downloads zxing-cpp, which only the tests use.
 
 ## Use
 
-Link the CMake target `cuda_gs1_dm`:
+Link the CMake target `cuda_code_reader`:
 
 ```cpp
-#include "cuda_gs1_dm.h"
+#include "cuda_code_reader.h"
 #include <cstdio>
 
 void read(const uint8_t* image, int width, int height, int pitch) {
-    using namespace cuda_gs1_dm;
+    using namespace cuda_code_reader;
     PipelineContext reader(width, height);   // create once per image size and keep it
     reader.setFormats(formatBit(Format::DataMatrix) | formatBit(Format::QRCode) | formatBit(Format::Code128));
     const auto& frame = reader.process(image, width, height, pitch);

@@ -1,6 +1,6 @@
 // The GPU pyramid must equal an exact CPU box pyramid, through both input paths and across frames
 // (a stale texture cache after a graph relaunch would show up here).
-#include "cuda_gs1_dm.h"
+#include "cuda_code_reader.h"
 #include <cstdio>
 #include <cstring>
 #include <random>
@@ -9,7 +9,7 @@ int main() {
     int bad = 0, checks = 0;
     std::mt19937 rng(5);
     for (auto [W, H] : {std::pair{2048, 1200}, {1936, 1216}}) {
-        cuda_gs1_dm::PipelineContext c(W, H, 2);
+        cuda_code_reader::PipelineContext c(W, H, 2);
         for (int frame = 0; frame < 6; ++frame) {
             const int slot = frame & 1;
             std::vector<uint8_t> im(size_t(W) * H);

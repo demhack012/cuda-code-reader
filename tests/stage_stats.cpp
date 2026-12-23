@@ -1,5 +1,5 @@
 // Per-category work counts and stage timings; used to decide what to optimise.
-#include "cuda_gs1_dm.h"
+#include "cuda_code_reader.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -8,7 +8,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
-using namespace cuda_gs1_dm;
+using namespace cuda_code_reader;
 int main(int argc, char** argv) {
     std::string dir = argc > 1 ? argv[1] : "data/dev", only = argc > 2 ? argv[2] : "";
     std::map<std::pair<int, int>, std::unique_ptr<PipelineContext>> ctx;
