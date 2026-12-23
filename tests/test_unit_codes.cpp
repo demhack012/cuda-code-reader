@@ -1,6 +1,7 @@
 // QR and linear decoder tests on ideal symbols from zxing-cpp's zint-based writer.
 #include "anchor_codes.h"
 #include "databar.h"
+#include "pdf417.h"
 #include "linear_decoder.h"
 #include "qr_decoder.h"
 
@@ -142,7 +143,7 @@ static void testZintLinear() {
         const int kind = it % 3; const std::string a = text(it & 1 ? 5 : 2, DIG); Zint z;
         if (!zint(kind == 0 ? 15 : kind == 1 ? 34 : 37, text(kind == 0 ? 12 : kind == 1 ? 11 : 6, DIG) + "+" + a, z, 0, -1, 0)) { ++refused; continue; }  // UPC-E has inputs that are not allowed
         const auto e = edgesOf(z.m.data(), z.cols, (it % 5 - 2) * .08f, .03f); LinearResult r[4]; const int c = decodeLinear(e.data(), int(e.size()), true, kDefaultFormats, r, 4);
-        const bool good = c == 1 && r[0].addOn == a; CHECK(good, "add-on %s -> n=%d '%s'", a.c_str(), c, c ? r[0].addOn : ""); ok += good;
+        const bool good = c == 1 && r[0].addOn == a; CHECK(good, "add-on %s -> n=%d '%s', last %s '%.*s'", a.c_str(), c, c ? r[0].addOn : "", c ? formatName(r[c - 1].format) : "", c ? r[c - 1].len : 0, c ? r[c - 1].text : ""); ok += good;
     }
     printf("  EAN/UPC add-on       %d of 3000 (writer refused %d)\n", ok, refused);
 }
@@ -214,11 +215,42 @@ static void testAnchor() {
     int fp = 0; for (int it = 0; it < 200000; ++it) { const int idx = rnd(0, kAztecFull0 + 3); const Layout& L = anchorLayout(idx); std::vector<uint8_t> s(L.w * L.h); for (auto& v : s) v = rng() & 1 ? 255 : 0; fp += decodeAnchor(s.data(), idx, idx < kRmqr0 ? std::vector<int>{0, 4, 12, 20}[idx] | rnd(0, 3) : idx < kAztec0 ? idx - kRmqr0 | rnd(0, 1) << 5 : idx < kAztecFull0 ? (idx - kAztec0) << 6 | rnd(0, 63) : (idx - kAztecFull0) << 11 | rnd(0, 20), 0, 1, R); }
     printf("  random modules that decode: %d of 200000\n", fp);
 }
+// Scan lines 1 module apart and slightly oblique, so that most of them change the row once.
+static bool readPdf(const Zint& z, float gain, float noise, float slope, bool flip, int skip0, int skip1) {
+    std::vector<PdfLine> all; const int rowH = 3;
+    for (int y = -20; y < z.rows * rowH + 20; ++y) {
+        std::vector<uint8_t> line(z.cols);
+        for (int x = 0; x < z.cols; ++x) { const float v = y + slope * (x - z.cols / 2.f); const int r = int(std::floor(v / rowH)); line[x] = r >= 0 && r < z.rows && !(x >= skip0 && x < skip1) ? z.m[r * z.cols + x] : 0; }
+        auto e = edgesOf(line.data(), z.cols, gain, noise); std::sort(e.begin(), e.end()); if (e.size() < 20) continue;
+        if (flip) { std::reverse(e.begin(), e.end()); for (float& v : e) v = 3000 - v; }
+        addPdfLines(all, e.data(), int(e.size()), true, flip ? 3000.f : 0.f, y * 3.f, flip ? -1.f : 1.f, slope * (flip ? -1.f : 1.f), kAllFormats);
+    }
+    std::vector<PdfGroup> g; groupPdf(all, g); PdfResult out{&R}; for (PdfGroup& q : g) if (decodePdf(all, g, q, out)) return true;
+    return false;
+}
+static void testPdf() {
+    struct K { const char* name; int sym; }; const K ks[] = {{"PDF417", 55}, {"PDF417 compact", 56}, {"MicroPDF417", 84}};
+    for (int kind = 0; kind < 3; ++kind) {
+        int ok = 0, n = 0, dam = 0, damN = 0;
+        for (int it = 0; it < 400; ++it) {
+            std::string t; if (it % 5 == 4) for (int k = rnd(1, kind == 2 ? 60 : 400); k--;) t += char(rnd(1, 255)); else t = it % 5 == 0 ? text(rnd(1, kind == 2 ? 150 : 700), DIG) : text(rnd(1, kind == 2 ? 90 : 500), it % 5 == 1 ? UP : ANY + " \n,.:;!()<>[]_");
+            Zint z; if (!zint(ks[kind].sym, t, z, 0, kind < 2 ? rnd(-1, 6) : -1, kind == 2 ? rnd(0, 4) : rnd(0, 12))) continue;
+            const float sl = std::uniform_real_distribution<float>(-1.5f, 1.5f)(rng) / z.cols, gain = std::uniform_real_distribution<float>(-.2f, .2f)(rng); ++n;
+            const bool good = readPdf(z, gain, .06f, sl, it & 1, 0, 0) && R.text() == t; ok += good;
+            CHECK(good, "%s %dx%d '%s' (%d) -> '%.*s'", ks[kind].name, z.rows, z.cols, t.substr(0, 40).c_str(), int(t.size()), std::min(R.payloadLen, 40), R.payload);
+            if (kind == 0 && z.cols >= 69 + 17 * 6) { ++damN; dam += readPdf(z, gain, .06f, sl, it & 1, 0, 34) && R.text() == t; }
+        }
+        printf("  %-20s %d of %d", ks[kind].name, ok, n); if (damN) printf(", without the left end %d of %d", dam, damN); printf("\n");
+    }
+    int fp = 0; for (int it = 0; it < 300; ++it) { std::vector<PdfLine> all; for (int y = 0; y < 300; ++y) { std::vector<uint8_t> l(300); for (auto& v : l) v = rnd(0, 2) == 0; auto e = edgesOf(l.data(), 300, 0, .05f); addPdfLines(all, e.data(), int(e.size()), true, 0, y * 3.f, 1, 0, kAllFormats); } std::vector<PdfGroup> g; groupPdf(all, g); PdfResult o{&R}; for (PdfGroup& q : g) fp += decodePdf(all, g, q, o); }
+    printf("  reads in random lines: %d\n", fp); CHECK(!fp, "random lines");
+}
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     testRs();     printf("qr rs: %d checks, %d failures\n", g_checks, g_fail);
     testQr();     printf("+qr: %d checks, %d failures\n", g_checks, g_fail);
     testLinear(); printf("+linear: %d checks, %d failures\n", g_checks, g_fail);
+    testPdf(); printf("+PDF417: %d checks, %d failures\n", g_checks, g_fail);
     testAnchor(); printf("+anchor codes: %d checks, %d failures\n", g_checks, g_fail);
     testDataBar(); printf("+databar: %d checks, %d failures\n", g_checks, g_fail);
     testZintLinear(); printf("+zint linear: %d checks, %d failures\n", g_checks, g_fail);

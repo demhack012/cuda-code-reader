@@ -52,6 +52,17 @@ def dmre(rng):
         if m.shape[0] != m.shape[1] and m.shape in DMRE: return m, t.encode(), False
     raise ValueError("no DMRE symbol")
 DMRE = {(8, 48), (8, 64), (8, 80), (8, 96), (8, 120), (8, 144), (12, 64), (12, 88), (16, 64), (20, 36), (20, 44), (20, 64), (22, 48), (24, 48), (24, 64), (26, 40), (26, 48), (26, 64)}
+def stacked(sym, rowh, lo, hi):
+    """Rows of rowh modules, the usual proportion (and the least the standard allows)."""
+    def draw(rng):
+        for _ in range(100):
+            t = g.rtext(rng, int(rng.integers(lo, hi)), [DIG, AN, AN + AN.lower() + ".,:-/"][rng.integers(3)])
+            try: m, _ = z.encode(sym, t, o1=-1 if sym == 84 else int(rng.integers(1, 5)), o2=int(rng.integers(1, 5)))
+            except ValueError: continue
+            if m.shape[0] * rowh > 130: continue
+            return np.repeat(m, rowh, 0), t.encode(), False
+        raise ValueError("does not fit")
+    return draw
 def sized(sym, sizes, lo, hi):
     """Matrix type with a random size option; content that does not fit is drawn again."""
     def draw(rng):
@@ -77,6 +88,9 @@ KINDS = {
     "microqr": (sized(97, [1, 2, 3, 4, 4], 2, 16), 2, 9.),
     "rmqr": (sized(145, range(1, 33), 3, 50), 2, 6.),
     "aztec": (sized(92, range(1, 15), 3, 120), 1, 7.),
+    "pdf417": (stacked(55, 3, 3, 200), 2, 5.),
+    "pdf417comp": (stacked(56, 3, 3, 200), 2, 5.),
+    "micropdf": (stacked(84, 2, 3, 60), 1, 6.),
     "dmre": (dmre, 1, 9.),
     "databar": (databar(29, "omni", 33), 4, 6.),
     "databar_stk": (databar(79, "omni", 33), 4, 6.),

@@ -11,7 +11,7 @@ namespace dm {
 enum class Format : uint8_t { DataMatrix, QRCode, Code128, EAN13, EAN8, UPCE, Code39, ITF, Code93, Codabar,
     Code11, MSI, Industrial25, Matrix25, Pharmacode,
     DataBar, DataBarLimited, DataBarExpanded,
-    MicroQRCode, RMQRCode, Aztec, Count };  // EAN13 includes UPC-A
+    MicroQRCode, RMQRCode, Aztec, PDF417, MicroPDF417, Count };  // EAN13 includes UPC-A
 constexpr unsigned formatBit(Format f) { return 1u << int(f); }
 constexpr unsigned kAllFormats = formatBit(Format::Count) - 1;
 // Types without a dependable check of their own. Off by default, since other patterns can pass for one of them.
@@ -19,12 +19,13 @@ constexpr unsigned kAllFormats = formatBit(Format::Count) - 1;
 constexpr unsigned kWeakFormats = formatBit(Format::Code11) | formatBit(Format::MSI) | formatBit(Format::Industrial25) | formatBit(Format::Matrix25) | formatBit(Format::Pharmacode);
 constexpr unsigned kDefaultFormats = kAllFormats & ~kWeakFormats;
 constexpr unsigned kAnchorFormats = formatBit(Format::MicroQRCode) | formatBit(Format::RMQRCode) | formatBit(Format::Aztec);
+constexpr unsigned kStackedFormats = formatBit(Format::PDF417) | formatBit(Format::MicroPDF417);  // found by scan lines, too
 constexpr unsigned kLinearFormats = kAllFormats & ~(formatBit(Format::DataMatrix) | formatBit(Format::QRCode) | kAnchorFormats);
 inline const char* formatName(Format f) {
     static const char* n[] = {"DataMatrix", "QR Code", "Code 128", "EAN-13", "EAN-8", "UPC-E", "Code 39", "ITF", "Code 93", "Codabar",
         "Code 11", "MSI", "2 of 5 Industrial", "2 of 5 Matrix", "Pharmacode",
         "DataBar", "DataBar Limited", "DataBar Expanded",
-        "Micro QR Code", "rMQR Code", "Aztec"};
+        "Micro QR Code", "rMQR Code", "Aztec", "PDF417", "MicroPDF417"};
     static_assert(sizeof n / sizeof *n == size_t(Format::Count));
     return n[int(f)];
 }
@@ -61,6 +62,7 @@ struct DecodeResult {
             case Format::MSI: return "]M0";
             case Format::Industrial25: return "]S0";
             case Format::DataBar: case Format::DataBarLimited: case Format::DataBarExpanded: return "]e0";
+            case Format::PDF417: case Format::MicroPDF417: return "]L2";
             case Format::Matrix25: case Format::Pharmacode: return "]X0";
             default: return isGs1 ? "]d2" : "]d1";
         }

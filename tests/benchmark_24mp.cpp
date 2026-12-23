@@ -72,12 +72,15 @@ static std::vector<Det> runZxing(const uint8_t* img, int w, int h) {
         ZXing::BarcodeFormats f; const bool all = g_formats == "all" || g_formats == "every"; std::vector<F> v;
         if (all || g_formats == "dm") v.push_back(F::DataMatrix);
         if (all || g_formats == "qr") v.push_back(F::QRCode);
-        if (all) for (F x : {F::MicroQRCode, F::RMQRCode, F::Aztec}) v.push_back(x);
+        if (all) for (F x : {F::MicroQRCode, F::RMQRCode, F::Aztec, F::PDF417, F::MicroPDF417}) v.push_back(x);
         if (all || g_formats == "linear") for (F x : {F::Code128, F::EAN13, F::EAN8, F::UPCE, F::Code39, F::ITF, F::Code93, F::Codabar, F::DataBar, F::DataBarLtd, F::DataBarExp}) v.push_back(x);
         return ZXing::ReaderOptions().formats(ZXing::BarcodeFormats(std::move(v)));
     }();
     std::vector<Det> v;
-    for (auto& r : ZXing::ReadBarcodes(ZXing::ImageView(img, w, h, ZXing::ImageFormat::Lum), o)) {
+    ZXing::Barcodes found;
+    try { found = ZXing::ReadBarcodes(ZXing::ImageView(img, w, h, ZXing::ImageFormat::Lum), o); }
+    catch (const std::exception& e) { fprintf(stderr, "zxing gave up on a frame: %s\n", e.what()); }  // counts as nothing read
+    for (auto& r : found) {
         auto p = r.position(); auto c = ZXing::PointF(0, 0); for (int i = 0; i < 4; ++i) c = c + ZXing::PointF(p[i]);
         v.push_back({std::string(r.bytes().begin(), r.bytes().end()), r.symbologyIdentifier() == "]d2" || r.symbologyIdentifier() == "]C1" || r.symbologyIdentifier() == "]Q3", float(c.x / 4), float(c.y / 4)});
     }

@@ -25,6 +25,7 @@ inline constexpr int kPool = 1 << 20;           // bytes of module samples retur
 
 inline constexpr int kAuxHash = 1 << 15;         // tags for thinning scan lines and QR finders
 inline constexpr int kMaxScans = 640;           // barcode scan lines per frame
+inline constexpr int kMaxStrips = 256, kMaxDense = 7 * kMaxStrips, kMaxDenseOut = 896;  // closer lines through stacked codes: tried, returned
 inline constexpr int kMaxScanEdges = 512;       // edges kept per scan line
 inline constexpr int kEdgePool = 1 << 17;       // edge positions returned per frame
 inline constexpr int kMaxFinders = 1024, kMaxUnique = 192, kMaxQr = 160, kMaxQrOut = 96, kMaxBulls = 256;
@@ -50,10 +51,13 @@ struct CandOut {
     int rank;
     int miss;            // damaged arm: 0 none, 1 bottom row, 2 left column of the sampled grid
 };
-struct Counters { int seeds, raw, segs, pairs, lc, pool, refined, cand, fits, scans, scanOut, edges, finders, unique, qr, qrOut, qrPool, bulls; };
+struct Counters { int seeds, raw, segs, pairs, lc, pool, refined, cand, fits, scans, scanOut, edges, finders, unique, qr, qrOut, qrPool, bulls, bundles, strips, dense, denseOut, jobs[6]; };
 
 struct Scan { float2 p, d; int level; };                                 // point inside a barcode and unit scan direction, level pixels
-struct ScanOut { float ox, oy, dx, dy, height; int n, offset, firstDark; };  // position = o + d * edge; n = 0: nothing emitted
+struct Bundle { float2 c; float len; int level; float xx, yy, xy; float2 d; int words; float taps; };     // line through a stacked code: middle, length, sum of tensors
+inline constexpr int kAngles = 17;
+struct Strip { float2 c, d; float len; int level; float score[kAngles]; };  // 14 px of a stacked code
+struct ScanOut { float ox, oy, dx, dy, height; int n, offset, firstDark, words; };  // words: 2 / 4 = PDF417-like words start at even / odd edges. position = o + d * edge; n = 0: nothing emitted
 struct Finder { float2 c, u; float mu, mv, thr, contrast; int pol, level; };  // centre, axis, module size along u and rot90(u), level 0 px
 struct QrCand { int i, j, k; };                                          // finders at top left, top right, bottom left
 struct QrOut { float quad[8]; int dim, offset, inverse; float score; int layout, info; };  // corners TL TR BR BL; dim = 0: nothing emitted
@@ -84,8 +88,10 @@ struct Params {
     uint8_t* scratch;                                   // kMaxCand * 4 * kMaxModules
     CandOut* outCand; uint8_t* outPool; Counters* outCnt; // mapped host memory
     uint32_t* aux; int auxClear;                          // aux hash; auxClear: words the pyramid kernel zeroes from hash on
-    Scan* scans; ScanOut* outScan; uint16_t* outEdges;
-    int* done;       // mapped host memory: [0] barcode, [1] QR branch finished
+    Scan* scans; Scan* dense; Bundle* bundles; Strip* strips; int stacked;  // stacked: look for PDF417 rows
+    ScanOut* outScan;                                     // kMaxScans, then kMaxDenseOut
+    uint16_t* outEdges;
+    int* done;       // mapped host memory: finished: [0] scan lines, [1] QR branch, [2] dense lines
     Finder* finders; Finder* unique; QrCand* qr; uint8_t* qrScratch; QrOut* outQr; uint8_t* outQrPool;
     Finder* bulls; const AnchorTables* anchors; int anchorKinds;  // kinds: 1 Micro QR, 2 rMQR, 4 Aztec
 };
@@ -104,7 +110,9 @@ void launchArmSize(const Params&, cudaStream_t);
 void launchFit(const Params&, cudaStream_t);
 void launchScanSeeds(const Params&, cudaStream_t);
 void launchScans(const Params&, cudaStream_t);
+void launchDense(const Params&, cudaStream_t);
 void launchScansDone(const Params&, cudaStream_t);
+void launchDenseDone(const Params&, cudaStream_t);
 void launchQrDone(const Params&, cudaStream_t);
 void launchFinders(const Params&, cudaStream_t);
 void launchQrGroup(const Params&, cudaStream_t);

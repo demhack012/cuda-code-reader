@@ -301,7 +301,8 @@ bool codabar(const Line& L, int k, LinearResult& r) {
         r.text[r.len++] = kSet[c];
         if (c >= 16) break;
     }
-    if (r.len < 4 || L.after(at + 7) < 5 * n0) return false;
+    const float quiet = r.len < 7 ? 9 * n0 : 5 * n0;             // a few characters also turn up between other bars
+    if (r.len < 5 || L.before(k) < quiet || L.after(at + 7) < quiet) return false;
     r.format = Format::Codabar; r.gs1 = false; r.first = k; r.last = at + 7; r.error = 0;
     return true;
 }
