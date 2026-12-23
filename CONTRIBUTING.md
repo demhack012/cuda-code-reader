@@ -43,3 +43,7 @@ Real product codes can contain serial numbers. Share only images you are allowed
 - **No memory allocation per frame**, and no waiting for the GPU in the middle of a pass.
 - **Tune on `data/dev` only.** Use a new seed for numbers you report.
 - **Measure speed with nothing else running.** GPU clocks change results a lot.
+
+## License
+
+Contributions are accepted under the [Apache License 2.0](LICENSE), the license of this project.

@@ -124,4 +124,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Photos of damaged or badly printed codes
 
 ## License
 
-No license has been chosen yet, so all rights are reserved.
+Copyright 2026 demhack012. Licensed under the [Apache License 2.0](LICENSE).
