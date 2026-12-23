@@ -1,0 +1,9 @@
+# generated or downloaded
+/build/
+/.venv/
+/data/
+/third_party/
+__pycache__/
+/results/overlays/
+.vs/
+.vscode/

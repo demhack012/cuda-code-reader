@@ -1,0 +1,42 @@
+image 0 native 9000x12000 (108.0 MP)
+  zxing-cpp      P50  990.015  P95 1047.508 ms  (5 runs)  0 code(s)
+  ours           not supported above 8000 px
+image 0 fit    1200x1600 (1.9 MP)
+  zxing-cpp      P50   11.493  P95   12.641 ms  (40 runs)  0 code(s)
+  ours (GPU+CPU) P50    0.519  P95    0.558 ms  (500 runs)  1 code(s)
+       [payload removed]   [26x26 GS1, corrected 0, erasures 0]
+       decoded in 500 of 500 runs, 1 candidate grids
+image 1 native 3305x2728 (9.0 MP)
+  zxing-cpp      P50   51.372  P95   61.243 ms  (40 runs)  0 code(s)
+  ours (GPU+CPU) P50    2.433  P95    2.548 ms  (500 runs)  1 code(s)
+       [payload removed]   [26x26 GS1, corrected 5, erasures 0]
+       decoded in 27 of 500 runs, 1 candidate grids
+image 1 fit    1454x1200 (1.7 MP)
+  zxing-cpp      P50    9.537  P95   10.050 ms  (40 runs)  0 code(s)
+  ours (GPU+CPU) P50    1.214  P95    1.294 ms  (500 runs)  1 code(s)
+       [payload removed]   [26x26 GS1, corrected 5, erasures 0]
+       decoded in 500 of 500 runs, 7 candidate grids
+image 2 native 9000x12000 (108.0 MP)
+  zxing-cpp      P50 1308.146  P95 1333.239 ms  (5 runs)  0 code(s)
+  ours           not supported above 8000 px
+image 2 fit    1200x1600 (1.9 MP)
+  zxing-cpp      P50   12.621  P95   13.388 ms  (40 runs)  0 code(s)
+  ours (GPU+CPU) P50    0.661  P95    1.032 ms  (500 runs)  1 code(s)
+       [payload removed]   [26x26 GS1, corrected 5, erasures 0]
+       decoded in 500 of 500 runs, 4 candidate grids
+image 3 native 575x1280 (0.7 MP)
+  zxing-cpp      P50    4.748  P95    7.066 ms  (40 runs)  0 code(s)
+  ours (GPU+CPU) P50    0.425  P95    0.469 ms  (500 runs)  1 code(s)
+       [payload removed]   [26x26 GS1, corrected 7, erasures 0]
+       decoded in 500 of 500 runs, 3 candidate grids
+image 4 native 900x1600 (1.4 MP)
+  zxing-cpp      P50    7.563  P95   24.210 ms  (40 runs)  0 code(s)
+  ours (GPU+CPU) P50    0.368  P95    0.383 ms  (500 runs)  1 code(s)
+       [payload removed]   [26x26 GS1, corrected 0, erasures 0]
+       decoded in 500 of 500 runs, 1 candidate grids
+image 5 native 899x1599 (1.4 MP)
+  zxing-cpp      P50    9.915  P95   11.016 ms  (40 runs)  1 code(s)
+       [payload removed]
+  ours (GPU+CPU) P50    0.434  P95    0.466 ms  (500 runs)  1 code(s)
+       [payload removed]   [26x26 GS1, corrected 0, erasures 0]
+       decoded in 500 of 500 runs, 2 candidate grids

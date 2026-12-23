@@ -1,0 +1,4 @@
+numpy
+opencv-python-headless
+pillow
+zxing-cpp==3.2.2

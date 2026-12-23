@@ -1,0 +1,78 @@
+// Public API: GS1 DataMatrix (ISO/IEC 16022 ECC 200) detection and decoding on CUDA.
+#pragma once
+#include "dm_decoder.h"
+
+#include <cstdint>
+#include <memory>
+#include <string_view>
+#include <vector>
+
+namespace cuda_gs1_dm {
+
+struct Detection {
+    dm::DecodeResult message;   // payload bytes, GS1 flag, RS statistics
+    float quad[8];              // x,y of: L corner, end of columns arm, opposite corner, end of rows arm
+    int rows, cols;
+    bool inverse, mirrored;
+    float finder;               // finder/clock agreement, about 0..1
+    std::string_view text() const { return message.text(); }
+    const char* aim() const { return message.aim(); }  // "]d2" GS1, "]d1" otherwise
+    void center(float& x, float& y) const {
+        x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4; y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4;
+    }
+};
+
+struct FrameStats { int seeds, refined, segments, edges, pairs, corners, candidates, emitted; double cpuDecodeUs; };
+
+struct FrameResult {
+    std::vector<Detection> codes;  // capacity is reserved once; no per-frame allocation
+    FrameStats stats{};
+};
+
+struct StageTime { const char* name; double us; };
+
+struct Candidate { float quad[8]; int sizeIdx; float finder; bool inverse; };
+struct Segment { float ax, ay, bx, by, contrast; int level; };
+
+// One context serves one image size. Every slot owns its image buffer, stream and CUDA graph, so
+// two slots give overlapped (double-buffered) streaming. Not thread safe; use one per thread.
+class PipelineContext {
+public:
+    PipelineContext(int width, int height, int slots = 2);
+    ~PipelineContext();
+    PipelineContext(const PipelineContext&) = delete;
+    PipelineContext& operator=(const PipelineContext&) = delete;
+
+    // Pinned write-combined staging image: write rows at hostPitch(); do not read from it.
+    uint8_t* hostInput(int slot);
+    int hostPitch() const;
+    // Device image of a slot, for producers that already write to GPU memory.
+    uint8_t* deviceInput(int slot);
+    int devicePitch() const;
+
+    // Frames with fewer than minCodes decoded codes get a second pass inside wait() that also finds codes with one
+    // damaged finder arm (smeared, chipped, cut off). Default 1: only frames where nothing was read. 0 = off, which
+    // keeps code-free clutter frames under 1 ms (up to about 5 ms with it on).
+    void setRecovery(int minCodes);
+
+    void submitHost(int slot);    // async upload of hostInput + GPU stages
+    void submitDevice(int slot);  // GPU stages on deviceInput as is
+    const FrameResult& wait(int slot);
+
+    // Convenience: copies a pageable image into the staging buffer, then submitHost + wait.
+    const FrameResult& process(const uint8_t* img, int width, int height, int pitch);
+
+    // Diagnostics. Runs the same kernels one at a time (outside the graph) between CUDA events.
+    std::vector<StageTime> profile(int slot);
+    double uploadOnly(int slot);  // us, CUDA events
+    std::vector<Segment> debugSegments(int slot);
+    std::vector<Candidate> debugCandidates(int slot);  // fitted grids handed to the CPU
+    std::vector<Candidate> debugCorners(int slot);     // L corners before fitting (sizeIdx = -1)
+    std::vector<uint8_t> debugLevel(int slot, int level, int& w, int& h);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> d;
+};
+
+}  // namespace cuda_gs1_dm

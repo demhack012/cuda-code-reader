@@ -1,0 +1,7 @@
+suite   category       codes |  cuda%   FP   P50 ms   | zxing%   FP   P50 ms   |  speedup(P50)
+dense   dense_blobnoise   100 |   91.00    0    0.694 |       -    -        - | -
+dense   dense_1d         160 |   98.12    0    0.776 |       -    -        - | -
+dense   dense_text       200 |   97.00    0    0.629 |       -    -        - | -
+dense   dense_checker    200 |   91.00    0    0.690 |       -    -        - | -
+dense   dense_mixed      240 |   96.67    0    0.726 |       -    -        - | -
+dense   TOTAL            900 |   95.11    0    0.701 |       -    -        - | -

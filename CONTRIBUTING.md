@@ -1,0 +1,45 @@
+# Contributing
+
+## Report a missed or wrong read
+
+Open an issue with:
+
+- the original image, not a screenshot, and the expected payload if you know it
+- whether the code is missed or read wrongly (wrong reads are the most serious)
+- GPU, driver and CUDA version
+
+Real product codes can contain serial numbers. Share only images you are allowed to share.
+
+## Change the code
+
+1. Create a branch and keep each change to one topic.
+2. Build, then run both tests. They must report 0 failures.
+
+   ```powershell
+   .\build.bat
+   ```
+   ```powershell
+   .\build\test_unit_decoder.exe
+   ```
+   ```powershell
+   .\build\test_pyramid.exe
+   ```
+3. If the change can affect reads or speed, run the benchmarks before and after it. Section 8 of
+   [REPORT.md](REPORT.md) shows how to create the test images (about 900 MB per set).
+
+   ```powershell
+   .\build\benchmark_24mp.exe --data data\dev --engine cuda --accuracy
+   ```
+   ```powershell
+   .\build\benchmark_24mp.exe --data data\dev --engine cuda --latency --iters 1000
+   ```
+4. Open a pull request with both results and the GPU used.
+
+## Rules the project depends on
+
+- **No false reads.** A change that adds one is not accepted, whatever it gains elsewhere.
+- **No hints.** The detector gets only the image, width, height and pitch, never data from the test generator.
+- **Full resolution is always searched.** Smaller levels are an addition.
+- **No memory allocation per frame**, and no waiting for the GPU in the middle of a pass.
+- **Tune on `data/dev` only.** Use a new seed for numbers you report.
+- **Measure speed with nothing else running.** GPU clocks change results a lot.
