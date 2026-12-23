@@ -10,18 +10,21 @@ namespace dm {
 
 enum class Format : uint8_t { DataMatrix, QRCode, Code128, EAN13, EAN8, UPCE, Code39, ITF, Code93, Codabar,
     Code11, MSI, Industrial25, Matrix25, Pharmacode,
-    DataBar, DataBarLimited, DataBarExpanded, Count };  // EAN13 includes UPC-A
+    DataBar, DataBarLimited, DataBarExpanded,
+    MicroQRCode, RMQRCode, Aztec, Count };  // EAN13 includes UPC-A
 constexpr unsigned formatBit(Format f) { return 1u << int(f); }
 constexpr unsigned kAllFormats = formatBit(Format::Count) - 1;
 // Types without a dependable check of their own. Off by default, since other patterns can pass for one of them.
 // Industrial25 includes 2 of 5 IATA, Matrix25 includes Data Logic. Check digits of these types stay in the text.
 constexpr unsigned kWeakFormats = formatBit(Format::Code11) | formatBit(Format::MSI) | formatBit(Format::Industrial25) | formatBit(Format::Matrix25) | formatBit(Format::Pharmacode);
 constexpr unsigned kDefaultFormats = kAllFormats & ~kWeakFormats;
-constexpr unsigned kLinearFormats = kAllFormats & ~(formatBit(Format::DataMatrix) | formatBit(Format::QRCode));
+constexpr unsigned kAnchorFormats = formatBit(Format::MicroQRCode) | formatBit(Format::RMQRCode) | formatBit(Format::Aztec);
+constexpr unsigned kLinearFormats = kAllFormats & ~(formatBit(Format::DataMatrix) | formatBit(Format::QRCode) | kAnchorFormats);
 inline const char* formatName(Format f) {
     static const char* n[] = {"DataMatrix", "QR Code", "Code 128", "EAN-13", "EAN-8", "UPC-E", "Code 39", "ITF", "Code 93", "Codabar",
         "Code 11", "MSI", "2 of 5 Industrial", "2 of 5 Matrix", "Pharmacode",
-        "DataBar", "DataBar Limited", "DataBar Expanded"};
+        "DataBar", "DataBar Limited", "DataBar Expanded",
+        "Micro QR Code", "rMQR Code", "Aztec"};
     static_assert(sizeof n / sizeof *n == size_t(Format::Count));
     return n[int(f)];
 }
@@ -45,7 +48,8 @@ struct DecodeResult {
     std::string_view text() const { return {payload, size_t(payloadLen)}; }
     const char* aim() const {
         switch (format) {
-            case Format::QRCode: return isGs1 ? "]Q3" : "]Q1";
+            case Format::Aztec: return isGs1 ? "]z1" : "]z0";
+            case Format::QRCode: case Format::MicroQRCode: case Format::RMQRCode: return isGs1 ? "]Q3" : "]Q1";
             case Format::Code128: return isGs1 ? "]C1" : "]C0";
             case Format::EAN13: case Format::UPCE: return "]E0";
             case Format::EAN8: return "]E4";

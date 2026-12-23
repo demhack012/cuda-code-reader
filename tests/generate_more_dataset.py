@@ -52,6 +52,16 @@ def dmre(rng):
         if m.shape[0] != m.shape[1] and m.shape in DMRE: return m, t.encode(), False
     raise ValueError("no DMRE symbol")
 DMRE = {(8, 48), (8, 64), (8, 80), (8, 96), (8, 120), (8, 144), (12, 64), (12, 88), (16, 64), (20, 36), (20, 44), (20, 64), (22, 48), (24, 48), (24, 64), (26, 40), (26, 48), (26, 64)}
+def sized(sym, sizes, lo, hi):
+    """Matrix type with a random size option; content that does not fit is drawn again."""
+    def draw(rng):
+        for _ in range(100):
+            t = g.rtext(rng, int(rng.integers(lo, hi)), [DIG, AN, AN + AN.lower() + ".,:-/"][rng.integers(3)])
+            try: m, _ = z.encode(sym, t, o2=int(rng.choice(sizes)))
+            except ValueError: continue
+            return m, t.encode(), False
+        raise ValueError("does not fit")
+    return draw
 T = lambda rng, a, b, cs: g.rtext(rng, int(rng.integers(a, b)), cs)
 # name: (draw(rng) -> module matrix, payload bytes, gs1 flag; quiet zone; largest module size)
 KINDS = {
@@ -64,6 +74,9 @@ KINDS = {
     "iata25": (bars(4, lambda r: T(r, 6, 10, DIG)), 10, 4.),
     "matrix25": (bars(2, lambda r: T(r, 6, 12, DIG)), 10, 4.5),
     "datalogic25": (bars(6, lambda r: T(r, 6, 12, DIG)), 10, 4.5),
+    "microqr": (sized(97, [1, 2, 3, 4, 4], 2, 16), 2, 9.),
+    "rmqr": (sized(145, range(1, 33), 3, 50), 2, 6.),
+    "aztec": (sized(92, range(1, 15), 3, 120), 1, 7.),
     "dmre": (dmre, 1, 9.),
     "databar": (databar(29, "omni", 33), 4, 6.),
     "databar_stk": (databar(79, "omni", 33), 4, 6.),

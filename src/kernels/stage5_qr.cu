@@ -3,20 +3,6 @@
 
 namespace dmgpu {
 
-// Walks from p along d and records where the signal (sgn * (grey - thr)) changes sign, starting dark.
-__device__ __forceinline__ int crossings(const Params& P, int l, float2 p, float2 d, float thr, float sgn, float step, float maxS, float* x, int need) {
-    float prev = 0; int n = 0; bool dark = true;
-    for (float s = 0; s <= maxS; s += 6 * step) {  // six samples at a time: the walk waits for texture fetches
-        float v[6]; for (int k = 0; k < 6; ++k) v[k] = sgn * (px(P, l, p + d * (s + k * step)) - thr);
-        if (s == 0) { if (v[0] > 0) return 0; prev = v[0]; }
-        for (int k = 0; k < 6; ++k) {
-            if ((v[k] > 0) == dark) { x[n++] = s + step * (k - v[k] / (v[k] - prev)); dark = !dark; if (n == need) return n; }
-            prev = v[k];
-        }
-    }
-    return n;
-}
-
 // One thread per edge seed: taken as the outer edge of a finder, the profile inwards must read 1:1:3:1:1, then the
 // profile across it must as well.
 __global__ void kFinders(Params P) {
@@ -266,7 +252,7 @@ __global__ void kQrFit(Params P) {
     __syncthreads();
     const float range = sgn * (sLight - sDark), mid = .5f * (sLight + sDark);
     if (range < 6.f || range < .3f * con) return;
-    if (tid == 0) sSlot = atomicAdd(&P.cnt->qrOut, 1);
+    if (tid == 0) { sSlot = atomicAdd(&P.cnt->qrOut, 1); P.finders[Q.i].pol = P.finders[Q.j].pol = P.finders[Q.k].pol = 0; }  // taken, see kAnchors
     __syncthreads();
     const int slot = sSlot; if (slot >= kMaxQrOut) return;
 
@@ -297,7 +283,7 @@ __global__ void kQrFit(Params P) {
     for (int i = tid; i < (n + 15) / 16; i += kQrThreads) reinterpret_cast<uint4*>(P.outQrPool + sOff)[i] = reinterpret_cast<const uint4*>(z)[i];
     if (tid == 0) {
         QrOut o{}; for (int c = 0; c < 4; ++c) { o.quad[2 * c] = sq.c[c].x; o.quad[2 * c + 1] = sq.c[c].y; }
-        o.dim = D; o.offset = sOff; o.inverse = sgn < 0; o.score = tScore; P.outQr[slot] = o;
+        o.dim = D; o.offset = sOff; o.inverse = sgn < 0; o.score = tScore; o.layout = -1; P.outQr[slot] = o;
     }
 }
 

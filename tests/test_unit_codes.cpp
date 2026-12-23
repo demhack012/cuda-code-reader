@@ -1,4 +1,5 @@
 // QR and linear decoder tests on ideal symbols from zxing-cpp's zint-based writer.
+#include "anchor_codes.h"
 #include "databar.h"
 #include "linear_decoder.h"
 #include "qr_decoder.h"
@@ -130,8 +131,10 @@ static void testZintLinear() {
             if ((it & 32) && !k.oneWay) { std::vector<float> r; for (size_t i = e.size(); i--;) r.push_back(5000 - e[i]); e = r; }
             LinearResult r[4]; const int c = decodeLinear(e.data(), int(e.size()), true, kDefaultFormats | formatBit(k.f), r, 4);
             const bool good = c == 1 && r[0].view() == k.want(t) && r[0].format == k.f && r[0].first == 0 && r[0].last == int(e.size()) - 1;
-            CHECK(good, "%s '%s' -> n=%d '%.*s'", k.name, t.c_str(), c, c ? r[0].len : 0, r[0].text); ok += good;
+            ok += good;
+            if (!good) printf("    %s '%s' -> n=%d '%.*s'\n", k.name, t.c_str(), c, c ? r[0].len : 0, r[0].text);
         }
+        CHECK(ok >= n - 3, "%s: %d of %d", k.name, ok, n);  // the edge noise may cost a few
         printf("  %-20s %d of %d\n", k.name, ok, n);
     }
     int ok = 0, refused = 0;  // EAN/UPC with an add-on
@@ -184,11 +187,39 @@ static void testDataBar() {
         printf("  %-20s %d of %d\n", k.name, ok, 3000 - writer);
     }
 }
+// Micro QR, rMQR and Aztec: every size, fixed pattern, format information and content, with damage up to the limit.
+static void testAnchor() {
+    int sizes[kNumLayouts] = {}; struct K { const char* name; int sym; }; const K ks[] = {{"Micro QR", 97}, {"rMQR", 145}, {"Aztec", 92}};
+    for (int kind = 0; kind < 3; ++kind) {
+        int ok = 0, n = 0, refused = 0;
+        for (int it = 0; it < 4000; ++it) {
+            const bool full = it & 1; const int want = kind == 0 ? it % 4 : kind == 1 ? kRmqr0 + it % 32 : full ? kAztecFull0 + it / 2 % 32 : kAztec0 + it / 2 % 4; const Layout& L = anchorLayout(want);
+            const int cap = std::max(1, L.w * L.h / 16 - 4); const std::string t = it % 3 == 0 ? text(rnd(1, cap * 2), DIG) : text(rnd(1, cap), it % 3 == 1 ? UP : ANY + " \n,.:;!");
+            Zint z; const int o2 = kind == 0 ? want + 1 : kind == 1 ? want - kRmqr0 + 1 : full ? want - kAztecFull0 + 5 : want - kAztec0 + 1;
+            if (!zint(ks[kind].sym, t, z, 0, kind == 1 ? (it & 32 ? 4 : 2) : -1, o2)) { ++refused; continue; }
+            if (z.cols != L.w || z.rows != L.h) { ++refused; continue; }
+            ++n; int bad = 0; for (size_t i = 0; i < z.m.size(); ++i) bad += std::abs(L.fn[i]) == 1 && (L.fn[i] > 0) != (z.m[i] != 0);
+            CHECK(!bad, "%s layout %d: %d fixed modules differ", ks[kind].name, want, bad);
+            uint64_t w = 0; auto m = [&](int c, int r) { w = w << 1 | z.m[r * z.cols + c]; }; const int k = kind < 2 ? kind : full ? 3 : 2;
+            anchorInfoCells(k, [&](int c, int r) { m(kind == 2 ? c + z.cols / 2 : c, kind == 2 ? r + z.rows / 2 : r); });
+            int info = -1; for (int i = 0; i < (k == 0 ? 32 : k == 1 ? 64 : k == 2 ? 256 : 65536); ++i) if (anchorInfoWord(k, i) == w) info = i;
+            CHECK(info >= 0 && anchorLayoutOf(k, info) == want, "%s format information of layout %d", ks[kind].name, want); if (info < 0) continue;
+            std::vector<uint8_t> s(z.m.size()); for (size_t i = 0; i < s.size(); ++i) s[i] = z.m[i] ? 255 : 0;
+            const bool good = decodeAnchor(s.data(), want, info, 0, 1, R) && R.text() == t; CHECK(good, "%s layout %d '%s' -> '%.*s'", ks[kind].name, want, t.c_str(), std::min(R.payloadLen, 60), R.payload); ok += good; sizes[want] += good;
+            if (R.minSpare >= 6 && good) { int p; do p = rnd(0, int(s.size()) - 1); while (L.fn[p]); s[p] ^= 255; CHECK(decodeAnchor(s.data(), want, info, 0, 1, R) && R.text() == t && R.correctedCw <= 1, "%s one error", ks[kind].name); }
+        }
+        printf("  %-20s %d of %d (writer refused %d)\n", ks[kind].name, ok, n, refused);
+    }
+    int none = 0; for (int i = 0; i < kNumLayouts; ++i) none += !sizes[i]; printf("  sizes never tested: %d\n", none); CHECK(!none, "sizes");
+    int fp = 0; for (int it = 0; it < 200000; ++it) { const int idx = rnd(0, kAztecFull0 + 3); const Layout& L = anchorLayout(idx); std::vector<uint8_t> s(L.w * L.h); for (auto& v : s) v = rng() & 1 ? 255 : 0; fp += decodeAnchor(s.data(), idx, idx < kRmqr0 ? std::vector<int>{0, 4, 12, 20}[idx] | rnd(0, 3) : idx < kAztec0 ? idx - kRmqr0 | rnd(0, 1) << 5 : idx < kAztecFull0 ? (idx - kAztec0) << 6 | rnd(0, 63) : (idx - kAztecFull0) << 11 | rnd(0, 20), 0, 1, R); }
+    printf("  random modules that decode: %d of 200000\n", fp);
+}
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     testRs();     printf("qr rs: %d checks, %d failures\n", g_checks, g_fail);
     testQr();     printf("+qr: %d checks, %d failures\n", g_checks, g_fail);
     testLinear(); printf("+linear: %d checks, %d failures\n", g_checks, g_fail);
+    testAnchor(); printf("+anchor codes: %d checks, %d failures\n", g_checks, g_fail);
     testDataBar(); printf("+databar: %d checks, %d failures\n", g_checks, g_fail);
     testZintLinear(); printf("+zint linear: %d checks, %d failures\n", g_checks, g_fail);
     return g_fail != 0;

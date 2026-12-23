@@ -27,7 +27,7 @@ inline constexpr int kAuxHash = 1 << 15;         // tags for thinning scan lines
 inline constexpr int kMaxScans = 640;           // barcode scan lines per frame
 inline constexpr int kMaxScanEdges = 512;       // edges kept per scan line
 inline constexpr int kEdgePool = 1 << 17;       // edge positions returned per frame
-inline constexpr int kMaxFinders = 1024, kMaxUnique = 192, kMaxQr = 160, kMaxQrOut = 64;
+inline constexpr int kMaxFinders = 1024, kMaxUnique = 192, kMaxQr = 160, kMaxQrOut = 96, kMaxBulls = 256;
 
 inline constexpr int kQrStride = (dm::kQrMaxModules + 15) & ~15;  // samples are copied 16 bytes at a time
 
@@ -50,13 +50,21 @@ struct CandOut {
     int rank;
     int miss;            // damaged arm: 0 none, 1 bottom row, 2 left column of the sampled grid
 };
-struct Counters { int seeds, raw, segs, pairs, lc, pool, refined, cand, fits, scans, scanOut, edges, finders, unique, qr, qrOut, qrPool; };
+struct Counters { int seeds, raw, segs, pairs, lc, pool, refined, cand, fits, scans, scanOut, edges, finders, unique, qr, qrOut, qrPool, bulls; };
 
 struct Scan { float2 p, d; int level; };                                 // point inside a barcode and unit scan direction, level pixels
 struct ScanOut { float ox, oy, dx, dy, height; int n, offset, firstDark; };  // position = o + d * edge; n = 0: nothing emitted
 struct Finder { float2 c, u; float mu, mv, thr, contrast; int pol, level; };  // centre, axis, module size along u and rot90(u), level 0 px
 struct QrCand { int i, j, k; };                                          // finders at top left, top right, bottom left
-struct QrOut { float quad[8]; int dim, offset, inverse; float score; };  // corners TL TR BR BL; dim = 0: nothing emitted
+struct QrOut { float quad[8]; int dim, offset, inverse; float score; int layout, info; };  // corners TL TR BR BL; dim = 0: nothing emitted
+// layout -1: QR. Otherwise see decoder/anchor_codes.h; info = decoded format information.
+
+struct AnchorPoint { uint8_t c, r; int8_t e; uint8_t reach; };           // same as dm::LayoutPoint
+struct AnchorLayout { int w, h, first, count; float ax, ay; };           // points first..first+count-1
+struct AnchorTables {                                                    // device memory, shared by all slots
+    AnchorLayout layout[72]; int16_t micro[32], rmqr[64];                // format information -> layout
+    uint32_t microWord[32], rmqrWord[64], compactWord[256]; uint64_t fullWord[65536]; AnchorPoint points[1];
+};
 
 struct Params {
     cudaTextureObject_t tex[kLevels];                   // block-linear copies written by the pyramid kernel
@@ -79,6 +87,7 @@ struct Params {
     Scan* scans; ScanOut* outScan; uint16_t* outEdges;
     int* done;       // mapped host memory: [0] barcode, [1] QR branch finished
     Finder* finders; Finder* unique; QrCand* qr; uint8_t* qrScratch; QrOut* outQr; uint8_t* outQrPool;
+    Finder* bulls; const AnchorTables* anchors; int anchorKinds;  // kinds: 1 Micro QR, 2 rMQR, 4 Aztec
 };
 
 void launchPyramid(const Params&, cudaStream_t);
@@ -100,6 +109,7 @@ void launchQrDone(const Params&, cudaStream_t);
 void launchFinders(const Params&, cudaStream_t);
 void launchQrGroup(const Params&, cudaStream_t);
 void launchQrFit(const Params&, cudaStream_t);
+void launchAnchors(const Params&, cudaStream_t);
 
 #ifdef __CUDACC__
 __device__ __forceinline__ float2 operator+(float2 a, float2 b) { return make_float2(a.x + b.x, a.y + b.y); }

@@ -34,7 +34,7 @@ constexpr int8_t kBlocks[4][40] = {
 struct RsTable {
     alignas(32) uint8_t row[31][256][32] = {};
     RsTable() {
-        for (int n = 7; n <= 30; ++n) {
+        for (int n = 2; n <= 30; ++n) {
             uint8_t g[31] = {1};
             for (int i = 0; i < n; ++i) for (int j = i + 1; j >= 1; --j) g[j] ^= mul(g[j - 1], gf.exp[i]);
             for (int f = 0; f < 256; ++f) for (int j = 0; j < n; ++j) row[n][f][j] = mul(uint8_t(f), g[j + 1]);
@@ -78,16 +78,38 @@ inline bool masked(int m, int r, int c) {
 int formatWord(int data) { int r = data; for (int i = 0; i < 10; ++i) r = r << 1 ^ (r >> 9) * 0x537; return (data << 10 | r) ^ 0x5412; }
 
 struct Bits {
-    const uint8_t* d; int n, at = 0;
-    int left() const { return n * 8 - at; }
-    int get(int k) { int v = 0; for (; k > 0; --k, ++at) v = v << 1 | (at < n * 8 ? d[at >> 3] >> (7 - (at & 7)) & 1 : 0); return v; }
+    const uint8_t* d; int bits, at = 0;
+    int left() const { return bits - at; }
+    int get(int k) { int v = 0; for (; k > 0; --k, ++at) v = v << 1 | (at < bits ? d[at >> 3] >> (7 - (at & 7)) & 1 : 0); return v; }
 };
 
-bool message(const uint8_t* cw, int n, int ver, DecodeResult& o) {
+// One segment of c characters. mode: 1 numeric, 2 alphanumeric, 4 bytes, 8 kanji.
+bool segment(Bits& b, int mode, int c, bool fnc1, DecodeResult& o) {
     static const char kAn[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
-    Bits b{cw, n}; const int g = ver < 10 ? 0 : ver < 27 ? 1 : 2; bool fnc1 = false;
-    o.payloadLen = 0; o.isGs1 = false; o.eci = -1; o.padValid = true; o.numPads = 0;
     auto put = [&](int c) { if (o.payloadLen < DecodeResult::kMaxPayload) o.payload[o.payloadLen++] = char(c); };
+    if (mode == 1) {
+        if (b.left() < c / 3 * 10 + (c % 3 ? c % 3 * 3 + 1 : 0)) return false;
+        for (; c >= 3; c -= 3) { const int v = b.get(10); if (v > 999) return false; put('0' + v / 100); put('0' + v / 10 % 10); put('0' + v % 10); }
+        if (c == 2) { const int v = b.get(7); if (v > 99) return false; put('0' + v / 10); put('0' + v % 10); }
+        if (c == 1) { const int v = b.get(4); if (v > 9) return false; put('0' + v); }
+    } else if (mode == 2) {
+        if (b.left() < c / 2 * 11 + c % 2 * 6) return false;
+        const int from = o.payloadLen;
+        for (; c >= 2; c -= 2) { const int v = b.get(11); if (v >= 45 * 45) return false; put(kAn[v / 45]); put(kAn[v % 45]); }
+        if (c) { const int v = b.get(6); if (v >= 45) return false; put(kAn[v]); }
+        if (fnc1) {  // "%" separates GS1 fields, "%%" is a percent sign
+            int w = from;
+            for (int i = from; i < o.payloadLen; ++i) { char x = o.payload[i]; if (x == '%') { if (i + 1 < o.payloadLen && o.payload[i + 1] == '%') ++i; else x = 0x1D; } o.payload[w++] = x; }
+            o.payloadLen = w;
+        }
+    } else if (mode == 4) { if (b.left() < 8 * c) return false; while (c--) put(b.get(8)); }
+    else { if (b.left() < 13 * c) return false; while (c--) { const int v = b.get(13); int s = (v / 0xC0) << 8 | v % 0xC0; s += s < 0x1F00 ? 0x8140 : 0xC140; put(s >> 8); put(s & 255); } }
+    return true;
+}
+
+bool message(const uint8_t* cw, int n, int ver, DecodeResult& o) {
+    Bits b{cw, 8 * n}; const int g = ver < 10 ? 0 : ver < 27 ? 1 : 2; bool fnc1 = false;
+    o.payloadLen = 0; o.isGs1 = false; o.eci = -1; o.padValid = true; o.numPads = 0;
     while (b.left() >= 4) {
         const int mode = b.get(4);
         if (mode == 0) break;
@@ -98,23 +120,7 @@ bool message(const uint8_t* cw, int n, int ver, DecodeResult& o) {
         if (mode != 1 && mode != 2 && mode != 4 && mode != 8) return false;
         static const int kLen[4][3] = {{10, 12, 14}, {9, 11, 13}, {8, 16, 16}, {8, 10, 12}};
         int c = b.get(kLen[mode == 1 ? 0 : mode == 2 ? 1 : mode == 4 ? 2 : 3][g]);
-        if (mode == 1) {
-            if (b.left() < c / 3 * 10 + (c % 3 ? c % 3 * 3 + 1 : 0)) return false;
-            for (; c >= 3; c -= 3) { const int v = b.get(10); if (v > 999) return false; put('0' + v / 100); put('0' + v / 10 % 10); put('0' + v % 10); }
-            if (c == 2) { const int v = b.get(7); if (v > 99) return false; put('0' + v / 10); put('0' + v % 10); }
-            if (c == 1) { const int v = b.get(4); if (v > 9) return false; put('0' + v); }
-        } else if (mode == 2) {
-            if (b.left() < c / 2 * 11 + c % 2 * 6) return false;
-            const int from = o.payloadLen;
-            for (; c >= 2; c -= 2) { const int v = b.get(11); if (v >= 45 * 45) return false; put(kAn[v / 45]); put(kAn[v % 45]); }
-            if (c) { const int v = b.get(6); if (v >= 45) return false; put(kAn[v]); }
-            if (fnc1) {  // "%" separates GS1 fields, "%%" is a percent sign
-                int w = from;
-                for (int i = from; i < o.payloadLen; ++i) { char x = o.payload[i]; if (x == '%') { if (i + 1 < o.payloadLen && o.payload[i + 1] == '%') ++i; else x = 0x1D; } o.payload[w++] = x; }
-                o.payloadLen = w;
-            }
-        } else if (mode == 4) { if (b.left() < 8 * c) return false; while (c--) put(b.get(8)); }
-        else { if (b.left() < 13 * c) return false; while (c--) { const int v = b.get(13); int s = (v / 0xC0) << 8 | v % 0xC0; s += s < 0x1F00 ? 0x8140 : 0xC140; put(s >> 8); put(s & 255); } }
+        if (!segment(b, mode, c, fnc1, o)) return false;
     }
     b.at = (b.at + 7) & ~7;
     for (int i = 0; b.left() >= 8; ++i) { if (b.get(8) != (i & 1 ? 0x11 : 0xEC)) o.padValid = false; ++o.numPads; }
@@ -196,6 +202,28 @@ int qrRsDecode(uint8_t* a, int len, int n) {
 bool decodeQr(const uint8_t* soft, int dim, int shift, DecodeResult& out) {
     if (dim < 21 || dim > kQrMaxDim || (dim & 3) != 1) return false;
     return decodeOriented(soft, dim, 128 + shift, false, out) || decodeOriented(soft, dim, 128 + shift, true, out);
+}
+bool qrMasked(int m, int r, int c) { return masked(m, r, c); }
+bool qrSegments(const uint8_t* cw, int bits, const QrModes& q, bool rmqr, DecodeResult& o) {
+    Bits b{cw, bits}; bool fnc1 = false; o.payloadLen = 0; o.isGs1 = false; o.eci = -1; o.padValid = true; o.numPads = 0;
+    for (;;) {
+        if (b.left() < q.terminator) { while (b.left()) if (b.get(1)) return false; return o.payloadLen > 0; }
+        const int from = b.at; int m = b.get(q.modeBits);
+        if (rmqr) {
+            if (m == 0) break;
+            if (m == 5) { o.isGs1 = fnc1 = true; continue; }
+            if (m == 6) { b.get(8); fnc1 = true; continue; }
+            if (m == 7) { const int v = b.get(8); if (v >> 7 == 0) o.eci = v; else if (v >> 6 == 2) o.eci = (v & 63) << 8 | b.get(8); else if (v >> 5 == 6) o.eci = (v & 31) << 16 | b.get(16); else return false; continue; }
+            --m;
+        }
+        if (!q.count[m]) return false;
+        const int c = b.get(q.count[m]);
+        if (c == 0) { if (rmqr || m) return false; b.at = from; if (b.get(q.terminator)) return false; break; }
+        if (!segment(b, 1 << m, c, fnc1, o)) return false;
+    }
+    b.at = (b.at + 7) & ~7;
+    for (int i = 0; b.left() >= 8; ++i) { if (b.get(8) != (i & 1 ? 0x11 : 0xEC)) o.padValid = false; ++o.numPads; }
+    return o.payloadLen > 0;
 }
 void qrWarmup() { rsTable(); maps(); }
 

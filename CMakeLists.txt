@@ -36,14 +36,15 @@ FetchContent_MakeAvailable(zxing)
 # --- host decoder ---
 add_library(dm_decoder STATIC
   src/decoder/rs_ecc200.cpp src/decoder/dm_decoder.cpp src/decoder/gs1_parser.cpp
-  src/decoder/linear_decoder.cpp src/decoder/databar.cpp src/decoder/qr_decoder.cpp)
+  src/decoder/linear_decoder.cpp src/decoder/databar.cpp src/decoder/anchor_codes.cpp src/decoder/qr_decoder.cpp)
 target_include_directories(dm_decoder PUBLIC src/decoder include)
 
 # --- CUDA pipeline ---
 if(EXISTS ${CMAKE_SOURCE_DIR}/src/pipeline.cu)
   add_library(cuda_code_reader STATIC
     src/pipeline.cu src/kernels/stage1_saliency.cu src/kernels/stage2_finder.cu
-    src/kernels/stage3_sampler.cu src/kernels/stage4_linear.cu src/kernels/stage5_qr.cu)
+    src/kernels/stage3_sampler.cu src/kernels/stage4_linear.cu src/kernels/stage5_qr.cu
+    src/kernels/stage6_anchor.cu)
   target_include_directories(cuda_code_reader PUBLIC include PRIVATE src src/kernels)
   target_compile_options(cuda_code_reader PRIVATE
     $<$<COMPILE_LANGUAGE:CUDA>:-O3 --expt-relaxed-constexpr --use_fast_math -lineinfo>)

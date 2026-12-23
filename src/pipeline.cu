@@ -1,6 +1,7 @@
 // Buffers, texture binding, CUDA graph capture, streaming slots and host-side decoding.
 #include "cuda_code_reader.h"
 #include "kernels/common.cuh"
+#include "anchor_codes.h"
 #include "databar.h"
 #include "linear_decoder.h"
 #include "qr_decoder.h"
@@ -10,9 +11,11 @@
 #include <emmintrin.h>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <stdexcept>
 #include <string>
 
@@ -29,8 +32,8 @@ const Stage kMatrix[] = {{"2a refine seeds", launchRefine},
     {"2e clock sides", launchClock}, {"3a size", launchSize}, {"3b fit+sample", launchFit}};
 
 const Stage kLinear[] = {{"4a scan seeds", launchScanSeeds}, {"4b scan lines", launchScans}, {"4c signal", launchScansDone}};
-const Stage kQr[] = {{"5a finders", launchFinders}, {"5b groups", launchQrGroup}, {"5c QR fit+sample", launchQrFit}, {"5d signal", launchQrDone}};
-constexpr unsigned kDmBit = dm::formatBit(dm::Format::DataMatrix), kQrBit = dm::formatBit(dm::Format::QRCode), kLinearBits = dm::kLinearFormats, kPairBits = dm::formatBit(dm::Format::DataBar) | dm::formatBit(dm::Format::DataBarExpanded);
+const Stage kQr[] = {{"5a finders", launchFinders}, {"5b groups", launchQrGroup}, {"5c QR fit+sample", launchQrFit}, {"5d single targets", launchAnchors}, {"5e signal", launchQrDone}};
+constexpr unsigned kDmBit = dm::formatBit(dm::Format::DataMatrix), kQrBit = dm::formatBit(dm::Format::QRCode), kTargetBits = kQrBit | dm::kAnchorFormats, kLinearBits = dm::kLinearFormats, kPairBits = dm::formatBit(dm::Format::DataBar) | dm::formatBit(dm::Format::DataBarExpanded);
 
 // Second pass over the edges already on the device, only for frames with too few codes.
 const Stage kRecovery[] = {{"R arms", launchArms}, {"R size", launchArmSize}, {"R fit+sample", launchFit}};
@@ -99,6 +102,8 @@ struct PipelineContext::Impl {
         for (int i = 0; i < kMaxScans; ++i) s.scan[i].n = 0;
     }
     unsigned formats = kDefaultFormats;
+    AnchorTables* anchors = nullptr;  // device memory
+    void loadAnchors();
     std::vector<Stage> stages;
     std::vector<LinearRead> reads; std::vector<dm::PairSeen> pairs;  // pairs: pieces of DataBar symbols
     std::vector<ScanOut> scanCopy; std::vector<uint16_t> edgeCopy;
@@ -116,6 +121,19 @@ struct PipelineContext::Impl {
     bool tryDecode(const uint8_t* z, int idx, float finder, bool thorough);
     bool attempt(const uint8_t* z, int n, int idx, int shift, bool erasures, float finder);
 };
+
+void PipelineContext::Impl::loadAnchors() {
+    std::vector<dm::LayoutPoint> pts; auto T = std::make_unique<AnchorTables>();
+    static_assert(sizeof(dm::LayoutPoint) == sizeof(AnchorPoint) && sizeof T->layout / sizeof *T->layout == dm::kNumLayouts);
+    for (int i = 0; i < dm::kNumLayouts; ++i) { const dm::Layout& L = dm::anchorLayout(i); T->layout[i] = {L.w, L.h, int(pts.size()), int(L.points.size()), L.ax, L.ay}; pts.insert(pts.end(), L.points.begin(), L.points.end()); }
+    for (int i = 0; i < 32; ++i) { T->micro[i] = int16_t(dm::anchorLayoutOf(0, i)); T->microWord[i] = uint32_t(dm::anchorInfoWord(0, i)); }
+    for (int i = 0; i < 64; ++i) { T->rmqr[i] = int16_t(dm::anchorLayoutOf(1, i)); T->rmqrWord[i] = uint32_t(dm::anchorInfoWord(1, i)); }
+    for (int i = 0; i < 256; ++i) T->compactWord[i] = uint32_t(dm::anchorInfoWord(2, i));
+    for (int i = 0; i < 65536; ++i) T->fullWord[i] = dm::anchorInfoWord(3, i);
+    const size_t head = offsetof(AnchorTables, points);
+    CU(cudaMalloc(&anchors, head + pts.size() * sizeof(AnchorPoint)));
+    CU(cudaMemcpy(anchors, T.get(), head, cudaMemcpyHostToDevice)); CU(cudaMemcpy(reinterpret_cast<char*>(anchors) + head, pts.data(), pts.size() * sizeof(AnchorPoint), cudaMemcpyHostToDevice));
+}
 
 void PipelineContext::Impl::init(Slot& s) {
     CU(cudaStreamCreateWithFlags(&s.stream, cudaStreamNonBlocking));
@@ -155,7 +173,7 @@ void PipelineContext::Impl::init(Slot& s) {
     CU(cudaHostGetDevicePointer((void**)&P.outCand, s.cand, 0));
     CU(cudaHostGetDevicePointer((void**)&P.outPool, s.pool, 0));
     CU(cudaHostGetDevicePointer((void**)&P.outCnt, s.cnt, 0));
-    P.scans = s.alloc<Scan>(kMaxScans); P.finders = s.alloc<Finder>(kMaxFinders); P.unique = s.alloc<Finder>(kMaxUnique); P.qr = s.alloc<QrCand>(kMaxQr);
+    P.scans = s.alloc<Scan>(kMaxScans); P.finders = s.alloc<Finder>(kMaxFinders); P.unique = s.alloc<Finder>(kMaxUnique); P.qr = s.alloc<QrCand>(kMaxQr); P.bulls = s.alloc<Finder>(kMaxBulls);
     P.qrScratch = s.alloc<uint8_t>(size_t(kMaxQrOut) * 4 * kQrStride);
     CU(cudaHostAlloc(&s.scan, sizeof(ScanOut) * kMaxScans, cudaHostAllocMapped)); CU(cudaHostGetDevicePointer((void**)&P.outScan, s.scan, 0));
     CU(cudaHostAlloc(&s.edges, sizeof(uint16_t) * kEdgePool, cudaHostAllocMapped)); CU(cudaHostGetDevicePointer((void**)&P.outEdges, s.edges, 0));
@@ -172,14 +190,14 @@ void PipelineContext::Impl::selectStages() {
     stages.assign(std::begin(kCommon), std::end(kCommon));
     if (formats & kDmBit) stages.insert(stages.end(), std::begin(kMatrix), std::end(kMatrix));
     if (formats & kLinearBits) stages.insert(stages.end(), std::begin(kLinear), std::end(kLinear));
-    if (formats & kQrBit) stages.insert(stages.end(), std::begin(kQr), std::end(kQr));
+    if (formats & kTargetBits) stages.insert(stages.end(), std::begin(kQr), std::end(kQr));
 }
 
 // The three searches share only the first two stages. Each mostly waits for texture fetches, so they run side by side.
 void PipelineContext::Impl::run(Slot& s, bool host) {
     (host ? launchPyramidHost : launchPyramid)(s.P, s.stream); launchSeeds(s.P, s.stream);
     struct Branch { unsigned bits; const Stage* a; const Stage* b; };
-    const Branch all[3] = {{kDmBit, std::begin(kMatrix), std::end(kMatrix)}, {kQrBit, std::begin(kQr), std::end(kQr)}, {kLinearBits, std::begin(kLinear), std::end(kLinear)}};
+    const Branch all[3] = {{kDmBit, std::begin(kMatrix), std::end(kMatrix)}, {kTargetBits, std::begin(kQr), std::end(kQr)}, {kLinearBits, std::begin(kLinear), std::end(kLinear)}};
     cudaEvent_t fork, join; CU(cudaEventCreateWithFlags(&fork, cudaEventDisableTiming)); CU(cudaEventCreateWithFlags(&join, cudaEventDisableTiming));
     CU(cudaEventRecord(fork, s.stream));
     cudaStream_t used[3]; int n = 0;
@@ -194,6 +212,7 @@ void PipelineContext::Impl::run(Slot& s, bool host) {
 
 void PipelineContext::Impl::capture(Slot& s) {
     releaseGraphs(s);
+    s.P.anchorKinds = !!(formats & dm::formatBit(dm::Format::MicroQRCode)) | !!(formats & dm::formatBit(dm::Format::RMQRCode)) << 1 | !!(formats & dm::formatBit(dm::Format::Aztec)) << 2; s.P.anchors = anchors;
     s.P.minScanEdges = formats & dm::formatBit(dm::Format::Pharmacode) ? 12 : formats & kPairBits ? 16 : 24;
     for (int k = 0; k < 3; ++k) {
         CU(cudaStreamBeginCapture(s.stream, cudaStreamCaptureModeThreadLocal));
@@ -211,10 +230,13 @@ PipelineContext::PipelineContext(int width, int height, int slots) : d(new Impl)
     d->slots.resize(std::max(1, slots));
     dm::decoderWarmup(); dm::qrWarmup();
     d->reads.reserve(kMaxScans); d->scanCopy.resize(kMaxScans); d->edgeCopy.resize(kEdgePool); d->selectStages();
+    d->loadAnchors();
     for (Slot& s : d->slots) d->init(s);
 }
 
 PipelineContext::~PipelineContext() {
+    for (Slot& s : d->slots) cudaStreamSynchronize(s.stream);
+    cudaFree(d->anchors);
     for (Slot& s : d->slots) {
         cudaStreamSynchronize(s.stream);
         d->releaseGraphs(s); cudaStreamDestroy(s.stream); for (auto st : s.side) cudaStreamDestroy(st);
@@ -316,23 +338,23 @@ bool PipelineContext::Impl::covered(const float* q) const {
 }
 
 void PipelineContext::Impl::decodeQrCodes(Slot& s) {
-    if (!(formats & kQrBit)) return;
+    if (!(formats & kTargetBits)) return;
     int order[kMaxQrOut], n = 0;
-    for (int i = 0; i < kMaxQrOut; ++i) if (s.qr[i].dim) order[n++] = i;
-    std::sort(order, order + n, [&](int a, int b) { return s.qr[a].score > s.qr[b].score; });
+    for (int i = 0; i < kMaxQrOut; ++i) if (s.qr[i].dim && (s.qr[i].layout >= 0 || formats & kQrBit)) order[n++] = i;
+    std::sort(order, order + n, [&](int a, int b) { if ((s.qr[a].layout < 0) != (s.qr[b].layout < 0)) return s.qr[a].layout < 0; return s.qr[a].score > s.qr[b].score; });
     int budget = 40000;  // modules sampled again with other thresholds
     for (int pass = 0; pass < 2; ++pass) for (int i = 0; i < n; ++i) {
         if (order[i] < 0) continue;
-        const QrOut& q = s.qr[order[i]]; const uint8_t* z = s.qrPool + q.offset; const int D = q.dim;
+        const QrOut& q = s.qr[order[i]]; const uint8_t* z = s.qrPool + q.offset; const int D = q.dim, H = q.layout < 0 ? D : dm::anchorLayout(q.layout).h;
         if (covered(q.quad)) { order[i] = -1; continue; }
-        auto good = [&](const uint8_t* v, int shift) { budget -= pass * D * D; return dm::decodeQr(v, D, shift, tmp) && tmp.evidenceBits >= (tmp.padValid ? 24.f : 40.f); };
+        auto good = [&](const uint8_t* v, int shift) { budget -= pass * D * H; if (q.layout >= 0) return dm::decodeAnchor(v, q.layout, q.info, shift, q.score, tmp); return dm::decodeQr(v, D, shift, tmp) && tmp.evidenceBits >= (tmp.padValid ? 24.f : 40.f); };
         bool ok;
         if (!pass) ok = good(z, 0);
         else {
             if (budget <= 0) break;
             uint8_t* soft = work.soft;  // see tryDecode
-            for (int r = 0; r < D; ++r) for (int c = 0; c < D; ++c) {
-                const int k = r * D + c, v = z[k], nb = (r ? z[k - D] : v) + (r < D - 1 ? z[k + D] : v) + (c ? z[k - 1] : v) + (c < D - 1 ? z[k + 1] : v);
+            for (int r = 0; r < H; ++r) for (int c = 0; c < D; ++c) {
+                const int k = r * D + c, v = z[k], nb = (r ? z[k - D] : v) + (r < H - 1 ? z[k + D] : v) + (c ? z[k - 1] : v) + (c < D - 1 ? z[k + 1] : v);
                 soft[k] = uint8_t(std::clamp(v + (4 * v - nb) / 8, 0, 255));
             }
             ok = good(soft, 0) || good(z, -28) || good(z, 28);
@@ -340,7 +362,7 @@ void PipelineContext::Impl::decodeQrCodes(Slot& s) {
         if (!ok) continue;
         order[i] = -1;
         result->codes.emplace_back(); Detection& d = result->codes.back();
-        d.message = tmp; std::memcpy(d.quad, q.quad, sizeof d.quad); d.rows = d.cols = D; d.inverse = q.inverse != 0; d.mirrored = tmp.mirrored; d.finder = q.score;
+        d.message = tmp; std::memcpy(d.quad, q.quad, sizeof d.quad); d.rows = H; d.cols = D; d.inverse = q.inverse != 0; d.mirrored = tmp.mirrored; d.finder = q.score;
     }
 }
 

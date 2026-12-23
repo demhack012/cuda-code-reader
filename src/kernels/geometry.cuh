@@ -20,4 +20,18 @@ __device__ __forceinline__ float2 map(const Hom& H, float u, float v) {
 }
 __device__ __forceinline__ int levelFor(float modulePx) { return modulePx < 5.2f ? 0 : modulePx < 10.4f ? 1 : modulePx < 20.8f ? 2 : 3; }
 
+// Walks from p along d and records where the signal (sgn * (grey - thr)) changes sign, starting dark.
+__device__ __forceinline__ int crossings(const Params& P, int l, float2 p, float2 d, float thr, float sgn, float step, float maxS, float* x, int need) {
+    float prev = 0; int n = 0; bool dark = true;
+    for (float s = 0; s <= maxS; s += 6 * step) {  // six samples at a time: the walk waits for texture fetches
+        float v[6]; for (int k = 0; k < 6; ++k) v[k] = sgn * (px(P, l, p + d * (s + k * step)) - thr);
+        if (s == 0) { if (v[0] > 0) return 0; prev = v[0]; }
+        for (int k = 0; k < 6; ++k) {
+            if ((v[k] > 0) == dark) { x[n++] = s + step * (k - v[k] / (v[k] - prev)); dark = !dark; if (n == need) return n; }
+            prev = v[k];
+        }
+    }
+    return n;
+}
+
 }  // namespace dmgpu
