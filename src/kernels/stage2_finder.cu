@@ -196,7 +196,7 @@ __global__ void kPairs(Params P) {
         if (fabsf(u) > reach || len(p0 - e) > 3.f + .15f * lj) continue;
         const float2 pi = b, pj = c;
         const float Li = len(pi - p0), Lj = len(pj - p0);
-        if (fmaxf(Li, Lj) > 6.f * fminf(Li, Lj) || fmaxf(s.contrast, q.contrast) > 3.5f * fminf(s.contrast, q.contrast)) continue;
+        if (fmaxf(Li, Lj) > 19.f * fminf(Li, Lj) || fmaxf(s.contrast, q.contrast) > 3.5f * fminf(s.contrast, q.contrast)) continue;
         int k = atomicAdd(&P.cnt->pairs, 1);
         if (k >= kMaxPairs) return;
         // cross > 0: dark sides face each other (dark-on-light). Non-mirrored symbols have

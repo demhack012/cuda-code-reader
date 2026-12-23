@@ -41,6 +41,17 @@ def databar(sym, kind, free):
             m, h = z.encode(sym, "".join(f"[{a}]{v}" for a, v in s), mode=2, o2=int(rng.integers(1, 4)) if sym == 81 else 0); want = "".join(a + v for a, v in s)
         return rows(m, h, free), want.encode(), True
     return draw
+def dmre(rng):
+    """Rectangular extension of DataMatrix, versions 31 to 48."""
+    import zxingcpp
+    for _ in range(200):
+        v = int(rng.integers(31, 49)); t = g.rtext(rng, int(rng.integers(6, 60)), AN)
+        try: b = zxingcpp.create_barcode(t, zxingcpp.BarcodeFormat.DataMatrix, version=v)
+        except Exception: continue
+        m = (np.array(b.to_image(scale=1, add_quiet_zones=False)) == 0).astype(np.uint8)
+        if m.shape[0] != m.shape[1] and m.shape in DMRE: return m, t.encode(), False
+    raise ValueError("no DMRE symbol")
+DMRE = {(8, 48), (8, 64), (8, 80), (8, 96), (8, 120), (8, 144), (12, 64), (12, 88), (16, 64), (20, 36), (20, 44), (20, 64), (22, 48), (24, 48), (24, 64), (26, 40), (26, 48), (26, 64)}
 T = lambda rng, a, b, cs: g.rtext(rng, int(rng.integers(a, b)), cs)
 # name: (draw(rng) -> module matrix, payload bytes, gs1 flag; quiet zone; largest module size)
 KINDS = {
@@ -53,6 +64,7 @@ KINDS = {
     "iata25": (bars(4, lambda r: T(r, 6, 10, DIG)), 10, 4.),
     "matrix25": (bars(2, lambda r: T(r, 6, 12, DIG)), 10, 4.5),
     "datalogic25": (bars(6, lambda r: T(r, 6, 12, DIG)), 10, 4.5),
+    "dmre": (dmre, 1, 9.),
     "databar": (databar(29, "omni", 33), 4, 6.),
     "databar_stk": (databar(79, "omni", 33), 4, 6.),
     "databar_stkomni": (databar(80, "omni", 33), 4, 6.),

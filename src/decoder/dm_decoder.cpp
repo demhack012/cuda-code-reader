@@ -37,6 +37,7 @@ private:
     void mod(int r, int c) {
         if (r < 0) { r += R; c += 4 - ((R + 4) % 8); }
         if (c < 0) { c += C; r += 4 - ((C + 4) % 8); }
+        if (r >= R) r -= R;  // some DMRE sizes, ISO/IEC 21471 annex E
         seen[r * C + c] = 1;
         bits.emplace_back(r, c);
     }

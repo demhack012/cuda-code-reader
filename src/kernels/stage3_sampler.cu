@@ -5,7 +5,7 @@
 namespace dmgpu {
 
 static __constant__ dm::SymbolInfo cSym[dm::kNumSizes] = {DM_SYMBOL_TABLE};
-constexpr int kHyp = dm::kNumSizes + 6;  // rectangles are also tried with swapped arms (mirrored)
+constexpr int kHyp = dm::kNumSizes + dm::kNumRect;  // rectangles are also tried with swapped arms (mirrored)
 constexpr int kWarps = 17, kFitThreads = kWarps * 32;  // one warp per corner perturbation + the unperturbed quad
 
 // Recovery: the damaged arm also hides where the intact arm ends, so its corner is tried e modules further out.
@@ -73,7 +73,7 @@ __device__ __forceinline__ float patternScore(const Ctx& k, const dm::SymbolInfo
     return sgn * (sl - sd);
 }
 
-// 3a: score all 30 sizes (+6 swapped) of every corner against both clock tracks.
+// 3a: score all 48 sizes (+24 swapped) of every corner against both clock tracks.
 constexpr int kSizeWarps = 4;
 __global__ void kSize(Params P) {
     __shared__ float hs[kHyp];
@@ -87,7 +87,7 @@ __global__ void kSize(Params P) {
     const Hom H0 = homography(q0), H1 = homography(q0s);
     for (int h = warp; h < kHyp; h += kSizeWarps) {
         const bool sw = h >= dm::kNumSizes;
-        const dm::SymbolInfo s = cSym[sw ? h - 6 : h];
+        const dm::SymbolInfo s = cSym[sw ? h - dm::kNumRect : h];
         const float mA = (sw ? lB : lA) / s.cols, mB = (sw ? lA : lB) / s.rows, m = fminf(mA, mB);
         float v = -1;
         if (m > 1.8f && fmaxf(mA, mB) < 2.2f * m) {            // foreshortening bounds the module aspect
@@ -149,7 +149,7 @@ __global__ void kFit(Params P) {
     const int best = F.hyp & 255;
     if (tid == 0) sq = best >= dm::kNumSizes ? q0s : q0;
     __syncthreads();
-    const dm::SymbolInfo S = cSym[best >= dm::kNumSizes ? best - 6 : best];
+    const dm::SymbolInfo S = cSym[best >= dm::kNumSizes ? best - dm::kNumRect : best];
     const int R = S.rows, C = S.cols;
     const int miss = L.miss && best >= dm::kNumSizes ? 3 - L.miss : L.miss;
     if (tid == 0 && miss) sq = extend(sq, miss, extension(F.hyp >> 8), R, C);
@@ -235,7 +235,7 @@ __global__ void kFit(Params P) {
     if (tid == 0) {
         CandOut o{};
         for (int c = 0; c < 4; ++c) { o.quad[2 * c] = sq.c[c].x; o.quad[2 * c + 1] = sq.c[c].y; }
-        o.sizeIdx = best >= dm::kNumSizes ? best - 6 : best; o.swapped = best >= dm::kNumSizes;
+        o.sizeIdx = best >= dm::kNumSizes ? best - dm::kNumRect : best; o.swapped = best >= dm::kNumSizes;
         o.offset = sOff; o.inverse = L.pol < 0; o.finder = sFinder; o.contrast = globalRange; o.rank = slot; o.miss = miss;
         P.outCand[slot] = o;
     }
