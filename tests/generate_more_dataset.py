@@ -2,6 +2,7 @@
 usage: generate_more_dataset.py --out data/x --seed 21 --kinds code93,codabar"""
 import argparse, os, time
 from multiprocessing import Pool
+import cv2
 import numpy as np
 import generate_24mp_dataset as g
 import zint_ref as z
@@ -73,6 +74,21 @@ def imb(rng):
     a = g.rtext(rng, 1, DIG) + str(rng.integers(0, 5)) + g.rtext(rng, 18, DIG); b = g.rtext(rng, int(rng.choice([0, 5, 9, 11])), DIG)
     return a + ("-" + b if b else ""), a + b
 def same(cs, *n): return lambda rng: (lambda t: (t, t))(g.rtext(rng, int(rng.choice(n)), cs))
+def maxicode(rng):
+    t = g.rtext(rng, int(rng.integers(5, 70)), [DIG, AN, AN + AN.lower() + ".,:-/"][rng.integers(3)]); mode = int(rng.integers(2, 6))
+    p, c, s = g.rtext(rng, 9, DIG) if mode == 2 else g.rtext(rng, 6, AN), g.rtext(rng, 3, DIG), g.rtext(rng, 3, DIG)
+    m, _ = z.encode(57, (p + c + s + "\n" if mode < 4 else "") + t, o1=mode)
+    return HexSymbol(m), (("\x1d".join((p, c, s, "")) if mode < 4 else "") + t).encode(), False
+class HexSymbol:
+    """MaxiCode modules; shape is the size of the drawn symbol in hexagon widths."""
+    def __init__(self, m): self.m, self.shape = m, (32 * .8660254 + 1.1547, 30.)
+def draw_hexagons(m):
+    K = 20; big = np.zeros((int(np.ceil(m.shape[0] * K)), 30 * K), np.float32); pt = lambda x, y: (int(round((x * K - .5) * 16)), int(round((y * K - .5) * 16)))
+    for r, c in zip(*np.nonzero(m.m)):
+        x, y = c + (1. if r & 1 else .5), r * .8660254 + .57735
+        cv2.fillPoly(big, [np.int32([pt(x + dx, y + dy) for dx, dy in ((0, -.57735), (.5, -.288675), (.5, .288675), (0, .57735), (-.5, .288675), (-.5, -.288675))])], 1., cv2.LINE_AA, 4)
+    for k in range(5, -1, -1): cv2.circle(big, pt(14.5, m.shape[0] / 2), int((.57735 + .78453 * k) * K * 16), float(k % 2), -1, cv2.LINE_AA, 4)
+    return big, K, 0
 def sized(sym, sizes, lo, hi):
     """Matrix type with a random size option; content that does not fit is drawn again."""
     def draw(rng):
@@ -108,6 +124,7 @@ KINDS = {
     "kix": (postal(90, same(AN, 7, 8, 9)), 6, 5.),
     "japanpost": (postal(76, same(DIG + "-", 7, 10, 14)), 6, 5.),
     "auspost": (postal(63, lambda r: (lambda t: (t, "11" + t))(g.rtext(r, 8, DIG))), 6, 5.),
+    "maxicode": (maxicode, 1, 9.),
     "dmre": (dmre, 1, 9.),
     "databar": (databar(29, "omni", 33), 4, 6.),
     "databar_stk": (databar(79, "omni", 33), 4, 6.),
@@ -117,7 +134,8 @@ KINDS = {
     "databar_expstk": (databar(81, "exp", 34), 4, 5.),
     "pharmacode": (bars(51, lambda r: str(r.integers(64, 131071))), 10, 6.),
 }
-base_symbol = g.make_symbol
+base_symbol, base_render = g.make_symbol, g.render_symbol
+def render_symbol(rng, m, s): return draw_hexagons(m) if isinstance(m, HexSymbol) else base_render(rng, m, s)
 def make_symbol(rng, size):
     if not isinstance(size, str): return base_symbol(rng, size)
     for _ in range(50):
@@ -126,7 +144,7 @@ def make_symbol(rng, size):
     raise last
 
 def job(a):
-    g.make_symbol = make_symbol
+    g.make_symbol, g.render_symbol = make_symbol, render_symbol
     while True:
         try: return g.build_frame(a)
         except RuntimeError as e:
@@ -161,5 +179,5 @@ if __name__ == "__main__":
     with open(os.path.join(a.out, "manifest.tsv"), "w", newline="\n") as fo:
         for r in res:
             fo.write("\t".join(["F", r["file"], str(r["width"]), str(r["height"]), r["suite"], r["category"], str(len(r["codes"]))]) + "\n")
-            for c in r["codes"]: fo.write("\t".join(["C", c["hex"], str(int(c["gs1"])), str(c["rows"]), str(c["cols"]), f"{c['px']:.3f}"] + [f"{v:.2f}" for p in c["quad"] for v in p]) + "\n")
+            for c in r["codes"]: fo.write("\t".join(["C", c["hex"], str(int(c["gs1"])), str(round(c["rows"])), str(round(c["cols"])), f"{c['px']:.3f}"] + [f"{v:.2f}" for p in c["quad"] for v in p]) + "\n")
     print(f"{len(res)} frames, {sum(len(r['codes']) for r in res)} codes, {time.time() - t0:.1f}s")

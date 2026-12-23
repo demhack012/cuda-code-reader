@@ -12,6 +12,10 @@ API int zintref_encode(int symbology, int mode, int opt1, int opt2, int opt3, co
                        unsigned char* out, int cap, int* rows, int* cols, float* rowHeight, char* error) {
     struct zint_symbol* s = ZBarcode_Create(); int r, x, y;
     s->symbology = symbology; s->input_mode = mode; s->option_1 = opt1; s->option_2 = opt2; if (opt3) s->option_3 = opt3;
+    if (symbology == 57 && (opt1 == 2 || opt1 == 3)) { /* MaxiCode: the primary message comes first, up to a line feed */
+        const unsigned char* e = memchr(data, '\n', len); const int n = e ? (int)(e - data) : 0;
+        memcpy(s->primary, data, n); s->primary[n] = 0; data += n + 1; len -= n + 1;
+    }
     r = ZBarcode_Encode(s, data, len);
     if (error) { strncpy(error, s->errtxt, 99); error[99] = 0; }
     if (r < ZINT_ERROR && s->rows * s->width <= cap) {

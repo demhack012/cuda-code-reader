@@ -45,6 +45,44 @@ __global__ void kBulls(Params P) {
     if (ok && k < kMaxBulls) P.bulls[k] = F;
 }
 
+// MaxiCode: three dark rings around a light centre, edges at .577 + .785 k hexagon widths. The CPU does the rest.
+__global__ void kRings(Params P) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x, ns = min(P.cnt->seeds, kMaxSeeds);
+    if ((i & ~31) >= ns) return;
+    bool ok = i < ns; Finder F{};
+    if (ok) {
+        const Seed s = P.seeds[i]; const float2 q0 = make_float2(s.x, s.y), nn = unit(make_float2(s.nx, s.ny)); ok = false;
+        for (int pol = 1; pol >= -1 && !ok; pol -= 2) {
+            int l = s.level; const float2 n = nn * float(pol); const float sg = float(pol), a0 = px(P, l, q0 - n * 1.4f), b0 = px(P, l, q0 + n * 1.1f), con = sg * (a0 - b0);
+            if (con < 14.f) continue;
+            const float thr = .5f * (a0 + b0); float x[6]; float2 p = q0 + n * .6f;
+            if (crossings(P, l, p, n, thr, sg, .5f, 7.f, x, 1) < 1) continue;
+            float w0 = x[0] + .6f; if (w0 > 2.6f && l < kLevels - 1) { ++l; w0 *= .5f; p = q0 * .5f + n * .6f; }  // wide rings: less noise one level up
+            if (w0 < 1.f || w0 > (l == kLevels - 1 ? 9.f : 6.f)) continue;
+            const int got = crossings(P, l, p, n, thr, sg, fmaxf(.4f, .22f * w0), 9.f * w0 + 3.f, x, 6);
+            for (int k = 0; k < 3 && !ok && 2 * k + 1 < got; ++k) {  // the seed is on the first, second or third ring
+                float2 c = p + n * (.5f * (x[2 * k] + x[2 * k + 1])); const float M = (x[2 * k] + x[2 * k + 1] + 1.2f) / (2.f * (1.362f + 1.57f * k)); if (M < 1.6f) continue;
+                float m[2]; bool good = true;
+                for (int a = 0; a < 2 && good; ++a) {
+                    const float2 d = a ? n : rot90(n); float e[2][5]; const float st = fmaxf(.35f, .16f * M), mx = 7.f * M;
+                    good = crossings(P, l, c, d, thr, -sg, st, mx, e[0], 5) == 5 && crossings(P, l, c, d * -1.f, thr, -sg, st, mx, e[1], 5) == 5; if (!good) break;
+                    m[a] = (e[0][4] + e[1][4]) / 7.43f; good = m[a] > .5f * M && m[a] < 2.f * M;
+                    for (int j = 0; j < 4 && good; ++j) good = fabsf(e[0][j] + e[1][j] - 2.f * (.577f + .785f * j) * m[a]) < .55f * m[a];
+                    c = c + d * (.5f * (e[0][4] - e[1][4]));
+                }
+                if (!good || fmaxf(m[0], m[1]) > 1.9f * fminf(m[0], m[1])) continue;
+                const float f = float(1 << l); F = Finder{c * f, n, m[1] * f, m[0] * f, thr, con, pol, l}; ok = true;
+            }
+        }
+    }
+    if (ok) {
+        const float g = 4.f * sqrtf(F.mu * F.mv); const uint32_t tag = (uint32_t(int(F.c.x / g)) * 73856093u ^ uint32_t(int(F.c.y / g)) * 19349663u ^ 0x5bd1e995u) | 1u;
+        ok = atomicCAS(&P.aux[kAuxHash / 2 + ((tag * 2654435761u) >> 18)], 0u, tag) != tag;
+    }
+    const int k = warpAppend(ok, &P.cnt->targets);
+    if (ok && k < kMaxTargets) P.outTargets[k] = F;
+}
+
 // The rings look alike along the diagonal, so the axes are where they are narrowest (see kAxes). One warp per bullseye.
 __global__ void kBullAxes(Params P) {
     const int i = blockIdx.x * (blockDim.x / 32) + (threadIdx.x >> 5), lane = threadIdx.x & 31;
@@ -267,6 +305,8 @@ __global__ __launch_bounds__(kAThreads) void kAnchors(Params P) {
 
 void launchAnchors(const Params& P, cudaStream_t s) {
     if (!P.anchorKinds) return;
+    if (P.anchorKinds & 8) kRings<<<kMaxSeeds / 256, 256, 0, s>>>(P);
+    if (!(P.anchorKinds & 7)) return;
     if (P.anchorKinds & 4) { kBulls<<<kMaxSeeds / 256, 256, 0, s>>>(P); kBullAxes<<<kMaxBulls / 8, 256, 0, s>>>(P); }
     kAnchors<<<kMaxUnique + kMaxBulls, kAThreads, 0, s>>>(P);
 }

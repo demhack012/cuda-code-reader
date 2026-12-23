@@ -3,6 +3,7 @@
 #include "databar.h"
 #include "pdf417.h"
 #include "postal.h"
+#include "maxicode.h"
 #include "linear_decoder.h"
 #include "qr_decoder.h"
 
@@ -267,12 +268,31 @@ static void testPostal() {
     int fp[2] = {}; for (int it = 0; it < 400000; ++it) { uint8_t b[80]; const int len[] = {65, 67, 37, 52, 34, 38, 32, 62}; for (auto& v : b) v = uint8_t(rnd(0, 3)); const bool two = it % 8 > 5; fp[two] += decodePostalBars(b, len[it % 8], two, kAllFormats, R); }
     printf("  random bars that decode: %d of 300000 with four heights, %d of 100000 with two\n", fp[0], fp[1]);
 }
+static void testMaxi() {
+    int ok[7] = {}, n[7] = {}, wrong = 0;
+    for (int it = 0; it < 2500; ++it) {
+        const int mode = 2 + it % 5; std::string t, all, want; for (int c = 0; c < 256; ++c) if (c) all += char(c);
+        switch (it / 5 % 5) { case 0: t = text(rnd(1, 100), DIG); break; case 1: t = text(rnd(1, 80), UP); break; case 2: t = text(rnd(1, 60), ANY); break; case 3: t = text(rnd(1, 30), all); break; default: t = std::string("[)>\x1E" "01\x1D") + "96" + text(rnd(1, 40), UP + "\x1D"); }
+        std::string in = t; want = t;
+        if (mode < 4) {
+            const std::string post = mode == 2 ? text(rnd(6, 9), DIG) : text(6, UP), country = text(3, DIG), service = text(3, DIG); in = post + country + service + "\n" + t;
+            want.insert(it / 5 % 5 == 4 ? 9 : 0, post + "\x1D" + country + "\x1D" + service + "\x1D");
+        }
+        Zint z; if (!zint(57, in, z, 0, mode)) continue;
+        ++n[mode]; std::vector<uint8_t> m(z.m); for (int k = rnd(0, 8); k--;) m[30 * rnd(24, 32) + rnd(0, 29)] ^= 1;
+        const bool good = z.rows == 33 && z.cols == 30 && decodeMaxiModules(m.data(), R) && R.text() == want; ok[mode] += good; CHECK(good, "MaxiCode mode %d kind %d", mode, it / 5 % 5);
+    }
+    printf("  MaxiCode modes 2-6: %d %d %d %d %d of %d %d %d %d %d\n", ok[2], ok[3], ok[4], ok[5], ok[6], n[2], n[3], n[4], n[5], n[6]);
+    for (int it = 0; it < 20000; ++it) { uint8_t m[990]; for (auto& v : m) v = uint8_t(rnd(0, 1)); wrong += decodeMaxiModules(m, R); }
+    CHECK(!wrong, "random hexagons decode");
+}
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     testRs();     printf("qr rs: %d checks, %d failures\n", g_checks, g_fail);
     testQr();     printf("+qr: %d checks, %d failures\n", g_checks, g_fail);
     testLinear(); printf("+linear: %d checks, %d failures\n", g_checks, g_fail);
     testPdf(); printf("+PDF417: %d checks, %d failures\n", g_checks, g_fail);
+    testMaxi(); printf("+MaxiCode: %d checks, %d failures\n", g_checks, g_fail);
     testPostal(); printf("+postal: %d checks, %d failures\n", g_checks, g_fail);
     testAnchor(); printf("+anchor codes: %d checks, %d failures\n", g_checks, g_fail);
     testDataBar(); printf("+databar: %d checks, %d failures\n", g_checks, g_fail);
