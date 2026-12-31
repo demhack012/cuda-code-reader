@@ -49,11 +49,14 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/src/pipeline.cu)
   add_library(cuda_code_reader STATIC
     src/pipeline.cu src/kernels/stage1_saliency.cu src/kernels/stage2_finder.cu
     src/kernels/stage3_sampler.cu src/kernels/stage4_linear.cu src/kernels/stage5_qr.cu
-    src/kernels/stage6_anchor.cu src/kernels/stage7_small.cu)
+    src/kernels/stage6_anchor.cu src/kernels/stage7_small.cu src/keep_awake.cpp)
   target_include_directories(cuda_code_reader PUBLIC include PRIVATE src src/kernels)
   target_compile_options(cuda_code_reader PRIVATE
     $<$<COMPILE_LANGUAGE:CUDA>:-O3 --expt-relaxed-constexpr --use_fast_math -lineinfo>)
   target_link_libraries(cuda_code_reader PUBLIC dm_decoder)
+  if(WIN32)
+    target_link_libraries(cuda_code_reader PRIVATE d3d11 dxgi)
+  endif()
 endif()
 
 enable_testing()

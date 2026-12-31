@@ -70,6 +70,11 @@ public:
     // this and setRecovery() to the number of codes expected. Default 1, 0 = off.
     void setSmallCodes(int minCodes);
 
+    // Between frames the GPU would fall into a slow state, and the next frame then takes several milliseconds. A tiny
+    // Direct3D job every periodMs of a pause keeps it awake (about 1 W more). On by default with 5 ms; 0 = off. Returns
+    // false if it could not be started (not on Windows, or no Direct3D on this GPU).
+    bool setKeepAwake(int periodMs);
+
     // Bits of formatBit(), kDefaultFormats at first: only these are searched for. Rebuilds the GPU graphs, so not while a frame is in flight.
     void setFormats(unsigned formats);
 

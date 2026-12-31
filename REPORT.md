@@ -131,18 +131,21 @@ The held-out corpus gives the same picture: 99.83 % geometric, 98.39 % stress, 0
 
 ## 5. Limitations
 
-**Idle GPU.** One 10-code frame, host input, at a fixed frame interval (`results/pacing.txt` holds a later repeat):
+**Idle GPU.** One 10-code frame, host input, at a fixed frame interval, P50 / P95 (`results/pacing.txt`):
 
-| Interval | P50 | P95 |
+| Interval | `setKeepAwake(0)` | `setKeepAwake(5)`, default |
 |---|---|---|
-| back to back | 0.59 ms | 0.69 ms |
-| 5 ms | 0.95 ms | 1.29 ms |
-| 10 ms | 1.05 ms | 1.46 ms |
-| 20 ms | 3.15 ms | 5.19 ms |
-| 100 ms | 5.21 ms | 5.59 ms |
+| back to back | 0.65 / 0.81 ms | 0.67 / 0.82 ms |
+| 5 ms | 1.04 / 1.50 ms | 1.07 / 1.49 ms |
+| 10 ms | 1.30 / 1.56 ms | 1.16 / 1.59 ms |
+| 20 ms | 5.22 / 6.21 ms | 1.15 / 1.59 ms |
+| 100 ms | 6.10 / 6.32 ms | 1.23 / 1.52 ms |
 
-Dummy frames every 2 ms only brought this down to 2.5-2.9 ms. Locking the GPU clock
-(`nvidia-smi -lgc`, administrator rights) is the obvious remedy, but it was not tried.
+With little to do the GPU falls from P0 to P8 (1,170 to 210 MHz) after about 10 s. Dummy CUDA frames every 2 ms only held it at P3 and
+2.3-2.6 ms. `src/keep_awake.cpp` therefore clears a small Direct3D 11 texture in the pauses, on the same GPU and at the lowest priority;
+this holds P0. Periods from 1 to 200 ms gave 0.9-1.2 ms. It costs about 1 W (2.7 instead of 1.7 W). The rest of the gap to back-to-back
+frames remains because the GPU then runs at 1,170 instead of about 1,730 MHz. The photo of the film-wrapped stack (section 10, both limits
+at 20) takes 8 ms back to back; with a frame every 100 ms it takes 13 ms with keep-awake and 44 ms without. Tested on one laptop only.
 
 **Dense clutter.** Work per frame is capped (8,192 edge walks, 3,072 corner pairs, 640 L candidates). With
 codes pasted onto the heaviest clutter frames, 95.1 % are found (856/900, 0 FP); with looser caps it was

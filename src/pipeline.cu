@@ -1,5 +1,6 @@
 // Buffers, texture binding, CUDA graph capture, streaming slots and host-side decoding.
 #include "cuda_code_reader.h"
+#include "keep_awake.h"
 #include "kernels/common.cuh"
 #include "kernels/small.cuh"
 #include "anchor_codes.h"
@@ -140,6 +141,7 @@ struct PipelineContext::Impl {
     void init(Slot& s);
     void run(Slot& s, bool host);
     void decode(Slot& s, bool recovery);
+    std::unique_ptr<KeepAwake> awake;
     int recoverBelow = 1, smallBelow = 1;
     SmallTables* smallTables = nullptr;  // device memory
     void loadSmallTables(); void initSmall(Slot& s); void setHint(SmallHint& h, int size, const int16_t* known);
@@ -356,6 +358,7 @@ PipelineContext::PipelineContext(int width, int height, int slots) : d(new Impl)
     d->reads.reserve(kMaxScans); d->scanCopy.resize(kMaxScans + kMaxDenseOut); d->edgeCopy.resize(kEdgePool); d->selectStages();
     d->loadAnchors(); d->loadSmallTables();
     for (Slot& s : d->slots) d->init(s);
+    setKeepAwake(5);
 }
 
 PipelineContext::~PipelineContext() {
@@ -378,6 +381,7 @@ int PipelineContext::hostPitch() const { return d->pitch; }
 int PipelineContext::devicePitch() const { return d->pitch; }
 
 void PipelineContext::submitHost(int slot) {
+    if (d->awake) d->awake->frame();
     Slot& s = d->slots[slot]; s.done[0] = s.done[1] = s.done[2] = 0;
     static const bool dma = std::getenv("DM_DMA") != nullptr;  // separate DMA copy, for comparison
     if (dma) { CU(cudaMemcpyAsync(s.dev, s.host, size_t(d->pitch) * d->h, cudaMemcpyHostToDevice, s.stream)); submitDevice(slot); return; }
@@ -385,6 +389,7 @@ void PipelineContext::submitHost(int slot) {
     cudaStreamQuery(s.stream);
 }
 void PipelineContext::submitDevice(int slot) {
+    if (d->awake) d->awake->frame();
     Slot& s = d->slots[slot]; s.done[0] = s.done[1] = s.done[2] = 0;
     s.fromHost = false; CU(cudaGraphLaunch(s.exec[0], s.stream));
     cudaStreamQuery(s.stream);  // nudges the WDDM command queue so work starts before wait()
@@ -733,6 +738,12 @@ void PipelineContext::Impl::decode(Slot& s, bool recovery) {
 }
 
 void PipelineContext::setRecovery(int minCodes) { d->recoverBelow = minCodes; }
+bool PipelineContext::setKeepAwake(int periodMs) {
+    d->awake.reset(); if (periodMs <= 0) return true;
+    int dev = 0; cudaDeviceProp p; CU(cudaGetDevice(&dev)); CU(cudaGetDeviceProperties(&p, dev));
+    d->awake = std::make_unique<KeepAwake>(p.luid, periodMs); if (!d->awake->active()) d->awake.reset();
+    return d->awake != nullptr;
+}
 void PipelineContext::setSmallCodes(int minCodes) { d->smallBelow = minCodes; }
 void PipelineContext::setFormats(unsigned formats) {
     if (!(formats & kAllFormats)) throw std::invalid_argument("no format selected");

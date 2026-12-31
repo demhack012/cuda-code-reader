@@ -154,7 +154,8 @@ sample. The photos are not in the repository, and their payloads are removed fro
 - Postal codes need bars of about 3 px. KIX looks valid from both ends and is read from left to right in the image. Check
   digits are verified and left out. An Australia Post customer text that is also a valid digit code is returned as digits.
 - UPC-A and UPC-E are returned as 13 digits, as zxing-cpp does.
-- **An idle GPU is slower.** With 20 ms or more between frames it lowers its clocks and a frame takes 3-5 ms.
+- **Pauses between frames cost time.** An idle GPU lowers its clocks after about 10 s, and a frame then takes about 6 ms instead of
+  0.65 ms. The keep-awake job (on by default, Windows only) brings that to about 1.2 ms, not to the back-to-back time.
 - Images above 8000 px are not supported, and modules larger than about 40 px are read unreliably. Scale such
   images down first.
 - A borderline code can be found in one run and missed in the next.
@@ -208,6 +209,8 @@ void read(const uint8_t* image, int width, int height, int pitch) {
   codes, use 4, so that one damaged code among good ones is searched for too.
 - `setSmallCodes(n)` searches frames with fewer than `n` codes for very small modules. The default is 1. **For a stack of boxes set
   it and `setRecovery` to the number of codes you expect**; otherwise the search stops once anything was read.
+- `setKeepAwake(ms)` keeps the GPU fast during pauses with a tiny Direct3D 11 job every `ms` milliseconds. The default is 5. It
+  draws about 1 W more on the test laptop; 0 turns it off.
 - A context is not thread safe. Use one per thread.
 
 ## How it works
