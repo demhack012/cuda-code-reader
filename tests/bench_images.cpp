@@ -1,4 +1,4 @@
-// Runs both decoders on arbitrary frames listed by prepare_images.py.  usage: bench_images <folder>
+// Runs both decoders on arbitrary frames listed by prepare_images.py.  usage: bench_images <folder> [codes expected]
 #include "realtime.h"
 #include "ReadBarcode.h"
 #include "cuda_code_reader.h"
@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -32,10 +33,11 @@ int main(int argc, char** argv) {
         }
         if (w > 8000 || h > 8000) { printf("  ours           not supported above 8000 px\n"); continue; }
         try {
-            cuda_code_reader::PipelineContext p(w, h, 1); std::vector<double> t; std::vector<std::string> r; int hits = 0;
+            cuda_code_reader::PipelineContext p(w, h, 1); if (argc > 2) { p.setRecovery(std::atoi(argv[2])); p.setSmallCodes(std::atoi(argv[2])); } std::vector<double> t; std::vector<std::string> r; int hits = 0; std::map<size_t, int> counts;
             for (int y = 0; y < h; ++y) std::memcpy(p.hostInput(0) + size_t(y) * p.hostPitch(), &im[size_t(y) * w], w);
-            for (int i = -50; i < 500; ++i) { auto a = C::now(); p.submitHost(0); auto& q = p.wait(0); if (i < 0) continue; t.push_back(ms(a)); hits += !q.codes.empty(); if (!q.codes.empty() || i == 0) { r.clear(); for (auto& d : q.codes) r.push_back(std::string(d.text()) + "   [" + std::to_string(d.rows) + "x" + std::to_string(d.cols) + (d.message.isGs1 ? " GS1" : "") + ", corrected " + std::to_string(d.message.correctedCw) + ", erasures " + std::to_string(d.message.erasuresUsed) + "]"); } }
+            for (int i = -50; i < 500; ++i) { auto a = C::now(); p.submitHost(0); auto& q = p.wait(0); if (i < 0) continue; t.push_back(ms(a)); hits += !q.codes.empty(); ++counts[q.codes.size()]; if (!q.codes.empty() || i == 0) { r.clear(); for (auto& d : q.codes) r.push_back(std::string(d.text()) + "   [" + std::to_string(d.rows) + "x" + std::to_string(d.cols) + (d.message.isGs1 ? " GS1" : "") + ", corrected " + std::to_string(d.message.correctedCw) + ", erasures " + std::to_string(d.message.erasuresUsed) + ", evidence " + std::to_string(int(d.message.evidenceBits)) + "]"); } }
             show("ours (GPU+CPU)", t, r); printf("       decoded in %d of 500 runs, %d candidate grids\n", hits, p.process(im.data(), w, h, w).stats.candidates);
+            printf("       codes per run:"); for (auto [n, c] : counts) printf("  %zu codes %d times", n, c); puts("");
         } catch (std::exception& e) { printf("  ours           %s\n", e.what()); }
     }
 }

@@ -1,6 +1,7 @@
 // Buffers, texture binding, CUDA graph capture, streaming slots and host-side decoding.
 #include "cuda_code_reader.h"
 #include "kernels/common.cuh"
+#include "kernels/small.cuh"
 #include "anchor_codes.h"
 #include "databar.h"
 #include "pdf417.h"
@@ -40,9 +41,19 @@ const Stage kLinear[] = {{"4a scan seeds", launchScanSeeds}, {"4b scan lines", l
 const Stage kQr[] = {{"5a finders", launchFinders}, {"5b groups", launchQrGroup}, {"5c QR fit+sample", launchQrFit}, {"5d single targets", launchAnchors}, {"5e signal", launchQrDone}};
 constexpr unsigned kDmBit = dm::formatBit(dm::Format::DataMatrix), kQrBit = dm::formatBit(dm::Format::QRCode), kTargetBits = kQrBit | dm::kAnchorFormats | dm::formatBit(dm::Format::MaxiCode) | dm::formatBit(dm::Format::HanXin) | dm::formatBit(dm::Format::DotCode), kLinearBits = dm::kLinearFormats, kPairBits = dm::formatBit(dm::Format::DataBar) | dm::formatBit(dm::Format::DataBarExpanded);
 
+struct SmallStage { const char* name; void (*run)(const Params&, const SmallParams&, cudaStream_t); };
+const SmallStage kSmallFirst[] = {{"7a normalise", launchSmallNorm}, {"7b angle", launchSmallCells}, {"7c seeds", launchSmallSeeds}, {"7c corners", launchSmallCorners}, {"7c pick", launchSmallPick},
+    {"7d sizes", launchSmallFit}, {"7d fit", launchSmallClimb}, {"7d rank", launchSmallRank}, {"7e decode", launchSmallDecode}};
+// Once more with what the codes read tell about the others.
+const SmallStage kSmallAgain[] = {{"7f same shape", launchSmallGuided}, {"7f pick", launchSmallPick}, {"7f fit", launchSmallRefit}, {"7f rank", launchSmallRank}, {"7f decode", launchSmallDecodeMore}};
+
 // Second pass over the edges already on the device, only for frames with too few codes.
 const Stage kRecovery[] = {{"R arms", launchArms}, {"R size", launchArmSize}, {"R fit+sample", launchFit}};
 
+// Small modules: grids tried per fit (even), and the evidence a read needs. About 10^5 attempts per frame at 2^-40 each.
+constexpr int kSmallTrials = 64;
+constexpr int kSmallRounds = 3;       // searches with the shape of the codes already read
+constexpr float kSmallEvidence = 40.f;
 // Check codewords of all grids retried in a frame. A failed retry takes 4-5 us per check codeword.
 constexpr int kRetryBudget = 120;
 // Share of wrong border modules up to which a grid is worth a retry.
@@ -63,8 +74,9 @@ struct Slot {
     cudaArray_t arr[kLevels] = {};
     Params P{};
     cudaStream_t stream = nullptr, side[2] = {};  // side: only used to describe the parallel graph branches
-    cudaGraph_t graph[3] = {};        // [0] image already on the device, [1] image in pinned host memory
-    cudaGraphExec_t exec[3] = {};              // [2] recovery pass
+    cudaGraph_t graph[5] = {};        // [0] image already on the device, [1] image in pinned host memory
+    cudaGraphExec_t exec[5] = {};              // [2] recovery pass, [3] small modules, [4] their decoder once more with known codewords
+    SmallParams S{}; cudaArray_t normArr = nullptr; SmallHint* hint = nullptr; SmallOut* small = nullptr; SmallCounters* smallCnt = nullptr;
     CandOut* cand = nullptr;
     uint8_t* pool = nullptr;
     Counters* cnt = nullptr;
@@ -107,6 +119,7 @@ struct PipelineContext::Impl {
         for (int i = 0; i < kMaxTargets; ++i) s.targets[i].mu = 0;
         for (int i = 0; i < kMaxDots && s.dots[i].z != 0; ++i) s.dots[i].z = 0;
         for (int i = 0; i < kMaxScans + kMaxDenseOut; ++i) s.scan[i].n = 0;
+        for (int i = 0; i < kMaxSmallOut; ++i) s.small[i].size = 0;
     }
     unsigned formats = kDefaultFormats;
     AnchorTables* anchors = nullptr;  // device memory
@@ -116,7 +129,7 @@ struct PipelineContext::Impl {
     std::vector<ScanOut> scanCopy; std::vector<uint16_t> edgeCopy;
     void selectStages();
     void capture(Slot& s);
-    void releaseGraphs(Slot& s) { for (int k = 0; k < 3; ++k) if (s.exec[k]) { cudaGraphExecDestroy(s.exec[k]); cudaGraphDestroy(s.graph[k]); s.exec[k] = nullptr; } }
+    void releaseGraphs(Slot& s) { for (int k = 0; k < 5; ++k) if (s.exec[k]) { cudaGraphExecDestroy(s.exec[k]); cudaGraphDestroy(s.graph[k]); s.exec[k] = nullptr; } }
     void decodeQrCodes(Slot& s);
     void decodeLinearCodes(Slot& s);
     void decodeStacked(Slot& s);
@@ -127,7 +140,11 @@ struct PipelineContext::Impl {
     void init(Slot& s);
     void run(Slot& s, bool host);
     void decode(Slot& s, bool recovery);
-    int recoverBelow = 1;
+    int recoverBelow = 1, smallBelow = 1;
+    SmallTables* smallTables = nullptr;  // device memory
+    void loadSmallTables(); void initSmall(Slot& s); void setHint(SmallHint& h, int size, const int16_t* known);
+    void readSmall(Slot& s); void decodeSmall(Slot& s, const SmallHint& h);
+    struct Words { int size; uint8_t cw[80]; float quad[8]; int pol; }; std::vector<SmallOut> smallCopy; std::vector<Words> words;  // corrected codewords of the small codes read
     bool strict = false;  // decoding the recovery pass
     bool tryDecode(const uint8_t* z, int idx, float finder, bool thorough);
     bool attempt(const uint8_t* z, int n, int idx, int shift, bool erasures, float finder);
@@ -146,6 +163,97 @@ void PipelineContext::Impl::loadAnchors() {
     CU(cudaMemcpy(anchors, T.get(), head, cudaMemcpyHostToDevice)); CU(cudaMemcpy(reinterpret_cast<char*>(anchors) + head, pts.data(), pts.size() * sizeof(AnchorPoint), cudaMemcpyHostToDevice));
 }
 
+// ---- small modules (stage 7) ----
+void PipelineContext::Impl::loadSmallTables() {
+    auto T = std::make_unique<SmallTables>(); std::memset(T.get(), 0, sizeof *T);
+    for (int i = 0, x = 1; i < 255; ++i) { T->ex[i] = T->ex[i + 255] = uint8_t(x); T->lg[x] = uint8_t(i); x <<= 1; if (x & 256) x ^= 0x12D; }
+    T->ex[510] = 1; T->ex[511] = 2;
+    for (int k = 0; k < kSmallSizes; ++k) {
+        const dm::SymbolInfo& y = dm::kSymbols[k]; T->sym[k].nd = y.dataCw; T->sym[k].ne = y.eccCw;
+        std::memcpy(T->sym[k].bit, dm::placementMap(k), (y.dataCw + y.eccCw) * 8 * sizeof(uint16_t));
+    }
+    CU(cudaMalloc(&smallTables, sizeof *T)); CU(cudaMemcpy(smallTables, T.get(), sizeof *T, cudaMemcpyHostToDevice));
+}
+void PipelineContext::Impl::initSmall(Slot& s) {
+    SmallParams& S = s.S; S.bw = (w + 3) / 4; S.bh = (h + 3) / 4; S.cw = (w + 7) / 8; S.ch = (h + 7) / 8; S.trials = kSmallTrials; S.tables = smallTables;
+    auto fmt = cudaCreateChannelDesc<signed char>(); CU(cudaMallocArray(&s.normArr, &fmt, S.bw * 4, h, cudaArraySurfaceLoadStore));
+    cudaResourceDesc r{}; r.resType = cudaResourceTypeArray; r.res.array.array = s.normArr;
+    cudaTextureDesc t{}; t.addressMode[0] = t.addressMode[1] = cudaAddressModeClamp; t.filterMode = cudaFilterModeLinear; t.readMode = cudaReadModeNormalizedFloat;
+    CU(cudaCreateTextureObject(&S.norm, &r, &t, nullptr)); CU(cudaCreateSurfaceObject(&S.normSurf, &r));
+    S.mean = s.alloc<float>(size_t(S.bw) * S.bh); S.spread = s.alloc<float>(size_t(S.bw) * S.bh); S.blurred = s.alloc<float>(size_t(S.bw) * S.bh); S.cells = s.alloc<float4>(size_t(S.cw) * S.ch); S.changes = s.alloc<float2>(size_t(S.cw) * S.ch);
+    S.cnt = s.alloc<SmallCounters>(1); S.seeds = s.alloc<SmallCorner>(kMaxSmallSeeds); S.corners = s.alloc<SmallCorner>(kMaxSmallCorners); S.active = s.alloc<int>(size_t(S.cw) * S.ch); S.kept = s.alloc<uint32_t>(kMaxSmallCorners); S.tw = w / 16 + 1; S.th = h / 16 + 1; S.tiles = s.alloc<uint32_t>(size_t(8) * S.tw * S.th);
+    S.picked = s.alloc<SmallCorner>(kMaxSmallFits); S.fits = s.alloc<SmallFit>(2 * kMaxSmallFits); S.hyps = s.alloc<SmallFit>(3 * kMaxSmallFits); S.hypOrder = s.alloc<int>(kMaxSmallClimb); S.order = s.alloc<int>(kMaxSmallTried); S.hint = s.alloc<SmallHint>(1);
+    CU(cudaHostAlloc(&s.hint, sizeof(SmallHint), cudaHostAllocMapped));
+    CU(cudaHostAlloc(&s.small, sizeof(SmallOut) * kMaxSmallOut, cudaHostAllocMapped)); CU(cudaHostGetDevicePointer((void**)&S.out, s.small, 0));
+    CU(cudaHostAlloc(&s.smallCnt, sizeof(SmallCounters), cudaHostAllocMapped)); CU(cudaHostGetDevicePointer((void**)&S.outCnt, s.smallCnt, 0)); *s.smallCnt = {};
+    setHint(*s.hint, -1, nullptr); words.reserve(256); smallCopy.reserve(kMaxSmallOut);
+}
+// How many wrong codewords each decoding attempt may correct: the rest must leave kSmallEvidence bits.
+void PipelineContext::Impl::setHint(SmallHint& h, int size, const int16_t* known) {
+    h.done = 0;
+    if (result) for (const Detection& d : result->codes) if (h.done < kMaxSmallDone) { float x, y; d.center(x, y); h.area[h.done++] = make_float4(x, y, .42f * std::sqrt(quadArea(d.quad)), 0); }
+    h.size = size; h.round = 0; h.pol = 0; std::memset(h.shape, 0, sizeof h.shape);
+    for (int i = 0; i < 80; ++i) h.value[i] = known ? known[i] : int16_t(-1);
+    for (int k = 0; k < kSmallSizes; ++k) {
+        const int ne = dm::kSymbols[k].eccCw; int n = dm::kSymbols[k].dataCw + ne;
+        if (k == size) for (int i = 0; i < 80; ++i) n -= h.value[i] >= 0;
+        const int e[kSmallLevels] = {0, ne / 4, ne / 2};
+        for (int l = 0; l < kSmallLevels; ++l) {
+            int t = -1; while (t + 1 <= (ne - e[l]) / 2 && n > e[l] + t + 1 && dm::evidence(n, e[l], t + 1, ne) >= kSmallEvidence) ++t;
+            h.erase[k][l] = e[l]; h.maxErr[k][l] = t;
+        }
+    }
+}
+void PipelineContext::Impl::decodeSmall(Slot& s, const SmallHint& h) {
+    // Blocks finish in any order: take the earliest grid of each fit, the best fits first.
+    const int n = std::min(s.smallCnt->out, kMaxSmallOut); int first[2 * kMaxSmallFits]; std::fill(std::begin(first), std::end(first), -1); smallCopy.clear();
+    for (int i = 0; i < n; ++i) { const SmallOut& o = s.small[i]; if (o.size && (first[o.fit] < 0 || o.trial < s.small[first[o.fit]].trial)) first[o.fit] = i; }
+    for (int i : first) if (i >= 0) smallCopy.push_back(s.small[i]);
+    for (int i = 0; i < n; ++i) s.small[i].size = 0;
+    std::sort(smallCopy.begin(), smallCopy.end(), [](const SmallOut& a, const SmallOut& b) { return a.score != b.score ? a.score > b.score : a.quad[1] != b.quad[1] ? a.quad[1] < b.quad[1] : a.quad[0] < b.quad[0]; });
+    for (SmallOut& o : smallCopy) {
+        if (!o.size) continue;
+        const int k = o.size - 1; const float* c = o.quad;
+        const float q[8] = {c[6], c[7], c[4], c[5], c[2], c[3], c[0], c[1]};
+        if (covered(q) || !dm::decodeBlock(k, o.cw, o.erased, o.erasures, h.size == k ? h.value : nullptr, tmp) || tmp.evidenceBits < kSmallEvidence) continue;
+        Words w{k}; std::memcpy(w.cw, o.cw, sizeof w.cw); std::memcpy(w.quad, o.quad, sizeof w.quad); w.pol = o.pol; words.push_back(w);
+        result->codes.emplace_back(); Detection& d = result->codes.back(); d.message = tmp; std::memcpy(d.quad, q, sizeof q);
+        d.rows = d.cols = dm::kSymbols[k].rows; d.inverse = o.pol > 0; d.mirrored = false; d.finder = std::min(1.f, o.score);
+    }
+}
+void PipelineContext::Impl::readSmall(Slot& s) {
+    words.clear(); setHint(*s.hint, -1, nullptr);
+    CU(cudaGraphLaunch(s.exec[3], s.stream)); CU(cudaStreamSynchronize(s.stream));
+    decodeSmall(s, *s.hint);
+    // Codes of a stack of boxes have the same size and nearly the same shape, and differ in a few codewords only (serial
+    // number). The others are looked for with that shape. What all codes read have in common is taken as known; a read must
+    // still prove itself with its remaining codewords.
+    size_t before = 0;
+    for (int round = 1; round <= kSmallRounds && words.size() > before && (round == 1 || words.size() >= before + 2 || int(result->codes.size()) < smallBelow); ++round) {
+        before = words.size();
+        int count[kSmallSizes][2] = {}, k = 0, pol = 0; for (const Words& w : words) ++count[w.size][w.pol > 0];
+        for (int i = 0; i < kSmallSizes; ++i) for (int p = 0; p < 2; ++p) if (count[i][p] > count[k][pol]) { k = i; pol = p; }
+        int16_t known[80]; int same = 0, seen = 0; const int nd = dm::kSymbols[k].dataCw; SmallHint& h = *s.hint;
+        for (int i = 0; i < 80; ++i) known[i] = -1;
+        for (const Words& w : words) if (w.size == k) { for (int i = 0; i < nd; ++i) if (!seen) known[i] = w.cw[i]; else if (known[i] != w.cw[i]) known[i] = -1; ++seen; }
+        for (int i = 0; i < nd; ++i) same += known[i] >= 0;
+        setHint(h, k, seen >= 2 && same >= nd / 4 ? known : nullptr);
+        h.round = round; h.pol = pol ? 1 : -1; int z = 0; float ux = 1, uy = 0; for (float2& c : h.shape) c = make_float2(0, 0);
+        for (const Words& w : words) {
+            if (w.size != k || (w.pol > 0) != (pol > 0)) continue;
+            const float x = (w.quad[0] + w.quad[2] + w.quad[4] + w.quad[6]) / 4, y = (w.quad[1] + w.quad[3] + w.quad[5] + w.quad[7]) / 4;
+            if (!z) { ux = w.quad[2] - w.quad[0]; uy = w.quad[3] - w.quad[1]; }
+            // codes upside down count the other way round; those turned further are left to the general search
+            const float g = ((w.quad[2] - w.quad[0]) * ux + (w.quad[3] - w.quad[1]) * uy) / (ux * ux + uy * uy); if (std::fabs(g) < .9f) continue;
+            for (int j = 0; j < 4; ++j) { h.shape[j].x += (w.quad[2 * j] - x) * (g > 0 ? 1.f : -1.f); h.shape[j].y += (w.quad[2 * j + 1] - y) * (g > 0 ? 1.f : -1.f); }
+            ++z;
+        }
+        for (float2& c : h.shape) c = make_float2(c.x / z, c.y / z);
+        CU(cudaGraphLaunch(s.exec[4], s.stream)); CU(cudaStreamSynchronize(s.stream));
+        decodeSmall(s, h);
+    }
+}
+
 void PipelineContext::Impl::init(Slot& s) {
     CU(cudaStreamCreateWithFlags(&s.stream, cudaStreamNonBlocking));
     for (auto& st : s.side) CU(cudaStreamCreateWithFlags(&st, cudaStreamNonBlocking));
@@ -157,7 +265,7 @@ void PipelineContext::Impl::init(Slot& s) {
     for (int l = 0; l < kLevels; ++l) {
         P.w[l] = w >> l; P.h[l] = h >> l;
         auto fmt = cudaCreateChannelDesc<unsigned char>();
-        CU(cudaMallocArray(&s.arr[l], &fmt, (P.w[l] + 15) & ~15, P.h[l], cudaArraySurfaceLoadStore));
+        CU(cudaMallocArray(&s.arr[l], &fmt, (P.w[l] + 15) & ~15, P.h[l], l ? cudaArraySurfaceLoadStore : cudaArraySurfaceLoadStore | cudaArrayTextureGather));
         cudaResourceDesc r{}; r.resType = cudaResourceTypeArray; r.res.array.array = s.arr[l];
         cudaTextureDesc t{}; t.addressMode[0] = t.addressMode[1] = cudaAddressModeClamp;
         t.filterMode = cudaFilterModeLinear; t.readMode = cudaReadModeNormalizedFloat; t.normalizedCoords = 0;
@@ -195,6 +303,7 @@ void PipelineContext::Impl::init(Slot& s) {
     CU(cudaHostAlloc((void**)&s.done, 3 * sizeof(int), cudaHostAllocMapped)); CU(cudaHostGetDevicePointer((void**)&P.done, (void*)s.done, 0)); s.done[0] = s.done[1] = s.done[2] = 0;
     std::memset(s.cnt, 0, sizeof(Counters));
     s.result.codes.reserve(kMaxCand);
+    initSmall(s);
     clearOut(s);
     capture(s);
 }
@@ -228,9 +337,10 @@ void PipelineContext::Impl::capture(Slot& s) {
     s.P.anchorKinds = !!(formats & dm::formatBit(dm::Format::MicroQRCode)) | !!(formats & dm::formatBit(dm::Format::RMQRCode)) << 1 | !!(formats & dm::formatBit(dm::Format::Aztec)) << 2 | !!(formats & dm::formatBit(dm::Format::MaxiCode)) << 3 | !!(formats & dm::formatBit(dm::Format::HanXin)) << 4 | !!(formats & dm::formatBit(dm::Format::DotCode)) << 5; s.P.anchors = anchors;
     s.P.stacked = !!(formats & dm::kStackedFormats);
     s.P.minScanEdges = formats & dm::formatBit(dm::Format::Pharmacode) ? 12 : formats & kPairBits ? 16 : 24;
-    for (int k = 0; k < 3; ++k) {
+    for (int k = 0; k < 5; ++k) {
         CU(cudaStreamBeginCapture(s.stream, cudaStreamCaptureModeThreadLocal));
-        if (k < 2) run(s, k == 1); else for (const Stage& st : kRecovery) st.run(s.P, s.stream);
+        if (k < 2) run(s, k == 1); else if (k == 2) for (const Stage& st : kRecovery) st.run(s.P, s.stream);
+        else { CU(cudaMemcpyAsync(s.S.hint, s.hint, sizeof(SmallHint), cudaMemcpyHostToDevice, s.stream)); if (k == 3) for (const SmallStage& st : kSmallFirst) st.run(s.P, s.S, s.stream); else for (const SmallStage& st : kSmallAgain) st.run(s.P, s.S, s.stream); }
         CU(cudaStreamEndCapture(s.stream, &s.graph[k]));
         CU(cudaGraphInstantiate(&s.exec[k], s.graph[k], 0));
     }
@@ -244,17 +354,18 @@ PipelineContext::PipelineContext(int width, int height, int slots) : d(new Impl)
     d->slots.resize(std::max(1, slots));
     dm::decoderWarmup(); dm::qrWarmup();
     d->reads.reserve(kMaxScans); d->scanCopy.resize(kMaxScans + kMaxDenseOut); d->edgeCopy.resize(kEdgePool); d->selectStages();
-    d->loadAnchors();
+    d->loadAnchors(); d->loadSmallTables();
     for (Slot& s : d->slots) d->init(s);
 }
 
 PipelineContext::~PipelineContext() {
     for (Slot& s : d->slots) cudaStreamSynchronize(s.stream);
-    cudaFree(d->anchors);
+    cudaFree(d->anchors); cudaFree(d->smallTables);
     for (Slot& s : d->slots) {
         cudaStreamSynchronize(s.stream);
         d->releaseGraphs(s); cudaStreamDestroy(s.stream); for (auto st : s.side) cudaStreamDestroy(st);
         for (int l = 0; l < kLevels; ++l) { cudaDestroyTextureObject(s.P.tex[l]); cudaDestroySurfaceObject(s.P.surf[l]); cudaFreeArray(s.arr[l]); }
+        cudaDestroyTextureObject(s.S.norm); cudaDestroySurfaceObject(s.S.normSurf); cudaFreeArray(s.normArr); cudaFreeHost(s.hint); cudaFreeHost(s.small); cudaFreeHost(s.smallCnt);
         cudaFree(s.dev);
         for (void* p : s.devMem) cudaFree(p);
         cudaFreeHost(s.host); cudaFreeHost(s.cand); cudaFreeHost(s.pool); cudaFreeHost(s.cnt); cudaFreeHost(s.qr); cudaFreeHost(s.qrPool); cudaFreeHost(s.targets); cudaFreeHost(s.dots); cudaFreeHost(s.scan); cudaFreeHost(s.edges); cudaFreeHost((void*)s.done);
@@ -280,7 +391,7 @@ void PipelineContext::submitDevice(int slot) {
 }
 const FrameResult& PipelineContext::wait(int slot) {
     Slot& s = d->slots[slot];
-    s.result.codes.clear(); d->result = &s.result; d->haveImage = false; s.result.stats.qrUs = s.result.stats.linearUs = 0;
+    s.result.codes.clear(); d->result = &s.result; d->haveImage = false; s.result.stats.qrUs = s.result.stats.linearUs = s.result.stats.recoveryUs = 0;
     // Barcodes and QR codes are usually ready before the DataMatrix search ends: they are decoded in the meantime.
     using Us = std::chrono::duration<double, std::micro>;
     bool todo[3] = {(d->formats & kLinearBits) != 0, (d->formats & kTargetBits) != 0, (d->formats & dm::kStackedFormats) != 0}; double early = 0;
@@ -304,6 +415,11 @@ const FrameResult& PipelineContext::wait(int slot) {
         CU(cudaStreamSynchronize(s.stream));
         d->decode(s, true);
         s.result.stats.recoveryUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - r).count();
+    }
+    if (int(s.result.codes.size()) < d->smallBelow && (d->formats & kDmBit)) {
+        const auto r = std::chrono::steady_clock::now();
+        d->readSmall(s);
+        s.result.stats.smallUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - r).count();
     }
     s.result.stats.cpuDecodeUs = early + Us(std::chrono::steady_clock::now() - t).count();
     return s.result;
@@ -565,7 +681,7 @@ void PipelineContext::Impl::decode(Slot& s, bool recovery) {
         key[i] = c.finder * std::sqrt(quadArea(c.quad));  // big symbols first: their inner regions look like small ones
         order[n++] = i;
     }
-    R.stats = {s.cnt->seeds, s.cnt->refined, s.cnt->raw, s.cnt->segs, s.cnt->pairs, s.cnt->lc, n, int(0), 0, s.cnt->scans, s.cnt->unique, s.cnt->qr, 0, R.stats.qrUs, R.stats.linearUs, 0};
+    R.stats = {s.cnt->seeds, s.cnt->refined, s.cnt->raw, s.cnt->segs, s.cnt->pairs, s.cnt->lc, n, int(0), 0, s.cnt->scans, s.cnt->unique, s.cnt->qr, 0, R.stats.qrUs, R.stats.linearUs, R.stats.recoveryUs, 0};
     for (int i = 0; i < kMaxQrOut; ++i) R.stats.qrGrids += s.qr[i].dim > 0;
     std::sort(order, order + n, [&](int a, int b) { return key[a] > key[b]; });
     // Share of border modules (solid L, alternating clocks) that read wrong in the sampled grid.
@@ -617,6 +733,7 @@ void PipelineContext::Impl::decode(Slot& s, bool recovery) {
 }
 
 void PipelineContext::setRecovery(int minCodes) { d->recoverBelow = minCodes; }
+void PipelineContext::setSmallCodes(int minCodes) { d->smallBelow = minCodes; }
 void PipelineContext::setFormats(unsigned formats) {
     if (!(formats & kAllFormats)) throw std::invalid_argument("no format selected");
     d->formats = formats & kAllFormats; d->selectStages();
@@ -628,10 +745,18 @@ std::vector<StageTime> PipelineContext::profile(int slot) {
     const std::vector<Stage>& kStages = d->stages; const int N = int(kStages.size());
     std::vector<cudaEvent_t> ev(N + 1);
     for (auto& e : ev) CU(cudaEventCreate(&e));
+    if (s.fromHost) CU(cudaMemcpyAsync(s.dev, s.host, size_t(d->pitch) * d->h, cudaMemcpyHostToDevice, s.stream));
     CU(cudaEventRecord(ev[0], s.stream));
     for (int i = 0; i < N; ++i) { kStages[i].run(s.P, s.stream); CU(cudaEventRecord(ev[i + 1], s.stream)); }
     CU(cudaStreamSynchronize(s.stream));
     std::vector<StageTime> v;
+    if (d->formats & kDmBit) {  // the search for small modules, with the shapes found in the last frame
+        SmallHint first; d->setHint(first, -1, nullptr); CU(cudaMemcpy(s.S.hint, &first, sizeof first, cudaMemcpyHostToDevice)); cudaEvent_t a, b; CU(cudaEventCreate(&a)); CU(cudaEventCreate(&b));
+        auto time = [&](const SmallStage& st) { CU(cudaEventRecord(a, s.stream)); st.run(s.P, s.S, s.stream); CU(cudaEventRecord(b, s.stream)); CU(cudaStreamSynchronize(s.stream)); float ms; CU(cudaEventElapsedTime(&ms, a, b)); v.push_back({st.name, ms * 1e3}); };
+        for (const SmallStage& st : kSmallFirst) time(st);
+        CU(cudaMemcpy(s.S.hint, s.hint, sizeof(SmallHint), cudaMemcpyHostToDevice)); if (s.hint->size >= 0) for (const SmallStage& st : kSmallAgain) time(st);
+        cudaEventDestroy(a); cudaEventDestroy(b);
+    }
     for (int i = 0; i < N; ++i) { float ms; CU(cudaEventElapsedTime(&ms, ev[i], ev[i + 1])); v.push_back({kStages[i].name, ms * 1e3}); }
     for (auto& e : ev) cudaEventDestroy(e);
     Impl::clearOut(s);
@@ -666,6 +791,18 @@ std::vector<Candidate> PipelineContext::debugCorners(int slot) {
     for (const LCand& q : lc) v.push_back({{q.p0.x, q.p0.y, q.pA.x, q.pA.y, q.p3.x, q.p3.y, q.pB.x, q.pB.y}, -1, q.score, q.pol < 0});
     return v;
 }
+std::vector<Candidate> PipelineContext::debugSmall(int slot, bool fits) {
+    Slot& s = d->slots[slot]; std::vector<Candidate> v;
+    if (fits) {
+        std::vector<SmallFit> f(std::min(s.smallCnt->fits, 2 * kMaxSmallFits)); if (!f.empty()) CU(cudaMemcpy(f.data(), s.S.fits, f.size() * sizeof(SmallFit), cudaMemcpyDeviceToHost));
+        for (const SmallFit& q : f) v.push_back({{q.c[3].x, q.c[3].y, q.c[2].x, q.c[2].y, q.c[1].x, q.c[1].y, q.c[0].x, q.c[0].y}, q.size, q.score, q.pol > 0});
+    } else {
+        std::vector<SmallCorner> f(std::min(s.smallCnt->picked, kMaxSmallFits)); if (!f.empty()) CU(cudaMemcpy(f.data(), s.S.picked, f.size() * sizeof(SmallCorner), cudaMemcpyDeviceToHost));
+        for (const SmallCorner& q : f) { const float L = float(q.len), ux = q.u.x * L, uy = q.u.y * L, x = q.p.x, y = q.p.y; v.push_back({{x, y, x - uy, y + ux, x - uy + ux, y + ux + uy, x + ux, y + uy}, -1, q.score, q.pol > 0}); }
+    }
+    return v;
+}
+std::vector<int> PipelineContext::smallCounts(int slot) { const SmallCounters& c = *d->slots[slot].smallCnt; return {c.seeds, c.corners, c.picked, c.fits, c.active}; }
 std::vector<QrFinder> PipelineContext::debugFinders(int slot) {
     Slot& s = d->slots[slot]; const int n = std::min(s.cnt->unique, kMaxUnique); std::vector<Finder> f(n); std::vector<QrFinder> v;
     if (n) CU(cudaMemcpy(f.data(), s.P.unique, n * sizeof(Finder), cudaMemcpyDeviceToHost));

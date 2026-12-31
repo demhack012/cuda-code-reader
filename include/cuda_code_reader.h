@@ -31,7 +31,7 @@ struct Detection {
     }
 };
 
-struct FrameStats { int seeds, refined, segments, edges, pairs, corners, candidates, emitted; double cpuDecodeUs; int scans, finders, qrGroups, qrGrids; double qrUs, linearUs, recoveryUs; };
+struct FrameStats { int seeds, refined, segments, edges, pairs, corners, candidates, emitted; double cpuDecodeUs; int scans, finders, qrGroups, qrGrids; double qrUs, linearUs, recoveryUs, smallUs; };
 
 struct FrameResult {
     std::vector<Detection> codes;  // capacity is reserved once; no per-frame allocation
@@ -65,6 +65,11 @@ public:
     // keeps code-free clutter frames under 1 ms (up to about 5 ms with it on).
     void setRecovery(int minCodes);
 
+    // Frames that still have fewer than minCodes decoded codes after that are searched for DataMatrix codes with modules
+    // of about 1.6 - 4 px (10x10 .. 26x26), also white on dark and under glare or film. For a stack of boxes set both
+    // this and setRecovery() to the number of codes expected. Default 1, 0 = off.
+    void setSmallCodes(int minCodes);
+
     // Bits of formatBit(), kDefaultFormats at first: only these are searched for. Rebuilds the GPU graphs, so not while a frame is in flight.
     void setFormats(unsigned formats);
 
@@ -81,6 +86,8 @@ public:
     std::vector<Segment> debugSegments(int slot);
     std::vector<Candidate> debugCandidates(int slot);  // fitted grids handed to the CPU
     std::vector<Candidate> debugCorners(int slot);     // L corners before fitting (sizeIdx = -1)
+    std::vector<Candidate> debugSmall(int slot, bool fits);  // small modules: corners (finder = leg contrast) or fitted grids
+    std::vector<int> smallCounts(int slot);  // seeds, corners, picked, fits of the last pass
     std::vector<QrFinder> debugFinders(int slot);
     std::vector<uint8_t> debugLevel(int slot, int level, int& w, int& h);
 

@@ -6,7 +6,7 @@ using cuda_code_reader::PipelineContext;
 static PipelineContext& ctxFor(int w, int h) {
     static std::map<std::pair<int, int>, std::unique_ptr<PipelineContext>> m;
     auto& p = m[{w, h}];
-    if (!p) { p = std::make_unique<PipelineContext>(w, h, 2); if (std::getenv("DM_RECOVER")) p->setRecovery(std::atoi(std::getenv("DM_RECOVER")));
+    if (!p) { p = std::make_unique<PipelineContext>(w, h, 2); if (std::getenv("DM_RECOVER")) p->setRecovery(std::atoi(std::getenv("DM_RECOVER"))); if (std::getenv("DM_SMALL")) p->setSmallCodes(std::atoi(std::getenv("DM_SMALL")));
         const unsigned D = cuda_code_reader::formatBit(cuda_code_reader::Format::DataMatrix), Q = cuda_code_reader::formatBit(cuda_code_reader::Format::QRCode);
         p->setFormats(g_formats == "dm" ? D : g_formats == "qr" ? Q : g_formats == "linear" ? dm::kLinearFormats & dm::kDefaultFormats : g_formats == "every" ? dm::kAllFormats : g_formats == "nostacked" ? dm::kDefaultFormats & ~dm::kStackedFormats : g_formats == "common" ? dm::kDefaultFormats & ~(dm::kStackedFormats | dm::kAnchorFormats) : dm::kDefaultFormats); }  // see setRecovery
     return *p;

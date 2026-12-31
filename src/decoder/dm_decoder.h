@@ -89,6 +89,13 @@ struct DecodeScratch {
 bool decodeModules(int sizeIdx, const uint8_t* modules, const uint8_t* conf, bool transpose,
                    DecodeScratch& s, DecodeResult& out);
 
+// One Reed-Solomon block of nd + ne codewords with nErased places of unknown value (for square symbols up to 26 x 26).
+// known: codewords that were filled in from elsewhere (>= 0), nullptr = none; they prove nothing and must not change.
+bool decodeBlock(int sizeIdx, uint8_t* cw, const uint8_t* erased, int nErased, const int16_t* known, DecodeResult& out);
+
+// Bits of evidence left when n uncertain codewords, k of them erased, needed t corrections.
+float evidence(int n, int k, int t, int ne);
+
 // Decodes data codewords (after RS) into out.payload.
 bool decodeCodewords(const uint8_t* cw, int n, DecodeResult& out);
 

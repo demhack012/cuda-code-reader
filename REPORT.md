@@ -274,7 +274,40 @@ off still passes every gate.
 **Weak points:** Aztec, rMQR and DMRE are read less often than by zxing-cpp. DataBar Stacked needs 5 px per module.
 None of these types was tested on real photos.
 
-## 10. Reproduce
+
+## 10. Addendum: very small modules
+
+At 2 px per module there are no clean edges, so the edge-based finder of section 6 misses many codes, above all under film.
+`setSmallCodes(minCodes)` (default 1) runs `src/kernels/stage7_small.cu` on frames that have fewer codes than that after recovery.
+
+1. **7a** Logarithm of the image minus its local mean, divided by the local spread (sigma 5 px). Glare and film then cancel out.
+2. **7b** Texture angle per 8x8 cell from the fourth-order gradient moment. Areas with less than 3 grey levels of spread are
+   skipped: there the normalised image is only camera noise.
+3. **7c** L corners at that angle: two marked legs with the other tone outside, leg lengths 24-92 px.
+4. **7d** Every size and length is scored with the finder pattern, the best 128 are refined with four free corners.
+5. **7e** 64 slightly shifted grids per fit. One warp samples a grid and runs errors-and-erasures Reed-Solomon on it, lane i holding
+   coefficient i. The CPU decodes the hits again and applies the evidence rule (40 bits, a chance of about 1 in 10^12 per attempt).
+6. **7f** With the mean shape of the codes read, all textured cells are searched directly, which also finds codes whose L corner is
+   hidden. Data codewords that all codes read have in common are filled in for the others. They count as no evidence: the 40 bits
+   must come from the remaining codewords. Up to three rounds.
+
+Steps 7a, 7c and 7d follow PVSCodeReader. The angle estimate, the GPU Reed-Solomon search and step 7f are new here.
+
+**Accuracy** (`results/small_accuracy.txt`, seed 4242; tuning used seed 1): 1,168 of 1,195 codes (97.74 %) with both limits at 30,
+87.20 % without the search, 70.04 % for zxing-cpp, no false reads. The generator, and so the glare model, was written for
+this test. The final set was looked at four times during the last changes; those changes were decided on the tuning set. With the default limit of 1 the
+result is 86.86 %, since nearly every frame already has one code: set the expected number.
+
+**False reads:** none in the clutter frames of the three DataMatrix corpora with the search forced on every frame.
+
+**Repeatability:** which grid counts does not depend on the order in which GPU blocks finish: the photo of the stack gave the same
+14 codes in 500 of 500 runs. Pure checkerboards can still overflow the corner list.
+
+**Latency** (`results/small_latency_*.txt`): frames with codes are not affected. With both retries off all gates pass (1,000
+iterations). Code-free clutter with the default settings: P95 7.4-7.8 ms, worst frame 8.9 ms. The search itself takes a median of
+2 ms on the synthetic set and about 5-7 ms on the photo, where up to three rounds follow. Other results are unchanged.
+
+## 11. Reproduce
 
 Requires VS 2022 Build Tools, CUDA 12.8 and Python 3. Run in the project folder.
 
@@ -306,11 +339,11 @@ python -m venv .venv
 .\build\benchmark_24mp.exe --data data\final --engine cuda --latency --iters 1000
 ```
 
-The latency command runs with recovery on and reports the clutter gates as failed. For the section 1 numbers, first
-run this in the same window:
+The latency command runs with recovery and the search for small modules on and reports the clutter gates as failed. For the
+section 1 numbers, first run this in the same window:
 
 ```powershell
-$env:DM_RECOVER = "0"
+$env:DM_RECOVER = "0"; $env:DM_SMALL = "0"
 ```
 ```powershell
 .\build\pacing.exe data\final\frames\0184_multi_10.gray 2048 1200
@@ -341,6 +374,21 @@ All other types (`--formats every` includes those that are off by default):
 ```
 ```powershell
 .\build\benchmark_24mp.exe --data data\fresh --engine both --formats every --accuracy
+```
+
+Very small modules (the last command shows where codes are lost):
+
+```powershell
+.venv\Scripts\python tests\generate_small_dataset.py --out data\small_final --seed 4242 --n 40
+```
+```powershell
+$env:DM_SMALL = "30"; $env:DM_RECOVER = "30"
+```
+```powershell
+.\build\benchmark_24mp.exe --data data\small_final --engine both --formats dm --accuracy
+```
+```powershell
+.\build\diagnose_small.exe data\small_final -v
 ```
 
 Run latency tests with nothing else using the machine. Seeds 1 and 777 recreate the other two corpora;

@@ -250,6 +250,30 @@ bool decodeCodewords(const uint8_t* cw, int n, DecodeResult& r) {
     return o.ok && !upper && r.payloadLen > 0;
 }
 
+float evidence(int n, int k, int t, int ne) {
+    float bits = 8.f * (ne - k);
+    for (int i = 0; i < t; ++i) bits -= 8.f + std::log2(float(n - k - i) / float(i + 1));
+    return bits;
+}
+
+bool decodeBlock(int sizeIdx, uint8_t* cw, const uint8_t* erased, int nErased, const int16_t* known, DecodeResult& out) {
+    const SymbolInfo& si = kSymbols[sizeIdx]; const int n = si.dataCw + si.eccCw;
+    if (si.blocks != 1) return false;
+    uint8_t orig[kMaxBlockLen]; bool isEr[kMaxBlockLen] = {}; int unsure = 0, outside = 0;
+    std::copy(cw, cw + n, orig);
+    for (int i = 0; i < nErased; ++i) isEr[erased[i]] = true;
+    if (rsDecode(cw, n, si.eccCw, erased, nErased) < 0) return false;
+    out.correctedCw = 0;
+    for (int i = 0; i < n; ++i) {
+        const bool changed = cw[i] != orig[i]; out.correctedCw += changed;
+        if (known && known[i] >= 0) { if (changed) return false; continue; }
+        ++unsure; outside += changed && !isEr[i];
+    }
+    out.sizeIdx = sizeIdx; out.mirrored = false; out.erasuresUsed = nErased; out.minSpare = si.eccCw - nErased - 2 * outside;
+    out.evidenceBits = evidence(unsure, nErased, outside, si.eccCw);
+    return decodeCodewords(cw, si.dataCw, out) && out.padValid;
+}
+
 bool decodeModules(int sizeIdx, const uint8_t* mod, const uint8_t* conf, bool transpose,
                    DecodeScratch& s, DecodeResult& out) {
     const SymbolInfo& si = kSymbols[sizeIdx];

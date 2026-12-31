@@ -19,6 +19,7 @@ about 0.55 ms (median) on a laptop RTX 2050 with the default types on, including
 - Types you do not need can be switched off to save time.
 - Input is only the image, its size and its pitch. No regions, sizes or code counts are needed.
 - Reads DataMatrix codes with one damaged finder bar through a second GPU pass (recovery, on by default).
+- Reads DataMatrix codes with **very small modules** (about 1.6-4 px), also white on dark, under glare or film, and many per frame.
 - Reports the type, the GS1 flag (`]d2`, `]Q3`, `]C1`), corner positions and error-correction statistics.
 
 ## Results
@@ -70,7 +71,8 @@ was **no false read** in any of them (zxing-cpp: 74, of which 63 are EAN codes w
 "-": zxing-cpp 3.2.2 has no reader for the type. Its MaxiCode reader is made for upright symbols that fill the image. This
 run had every type switched on, also those that are off by default.
 
-**Time per frame, default types on**, image in pinned host memory, three runs of 400 iterations, both image sizes:
+**Time per frame, default types on**, measured before the search for small modules was added (see Limits for frames without
+a code), image in pinned host memory, three runs of 400 iterations, both image sizes:
 
 | Frames | P50 | P95 |
 |---|---|---|
@@ -92,7 +94,7 @@ more when all of them are switched on.
 
 **Time per frame, DataMatrix only**, P95, slower of the two image sizes:
 
-| Frames | Recovery on (default), one run | Recovery off (worst of 3 runs) |
+| Frames | Recovery on, one run | Recovery off (worst of 3 runs) |
 |---|---|---|
 | 1-10 codes | 0.64 ms | 0.67 ms |
 | 20 codes | 0.80 ms | 0.81 ms |
@@ -100,6 +102,20 @@ more when all of them are switched on.
 | Worst clutter frame, no code | **4.97 ms** | 0.87 ms |
 
 The first three rows differ by normal variation between runs.
+
+**Very small modules** (1.6-4 px, 10x10 to 26x26), 120 synthetic frames with 1,195 codes from a seed not used for tuning. A third
+of the frames show film-wrapped stacks of 15-24 boxes. No false reads:
+
+| Codes | This project, `setSmallCodes(30)` and `setRecovery(30)` | Without the small-module search | zxing-cpp |
+|---|---|---|---|
+| Single, any angle | **94.74 %** | 85.09 % | 76.32 % |
+| Single, under glare and film | **96.24 %** | 86.85 % | 72.77 % |
+| Film-wrapped stacks | **99.07 %** | 87.93 % | 67.37 % |
+
+One real photo of a film-wrapped stack (20 boxes, 2 px per module, white on black): **14 of 20** codes read in 500 of 500 runs,
+7-9 ms per frame (zxing-cpp: none). With other random grid shifts the same search averaged about 13. The rest lies under
+reflections. This photo was used during development, so it is an example and not an independent test. It is not in the
+repository.
 
 **Real photos.** Six phone photos of cartons, scaled to at most 2048x1200: 6 of 6 read in 500 of 500 runs each
 (zxing-cpp: 1 of 6). They show three different codes, one of them with a smeared finder bar, so this is a small
@@ -111,8 +127,11 @@ sample. The photos are not in the repository, and their payloads are removed fro
 
 - **One frame in twenty takes longer than 1 ms** with the default types on, and most frames without any code do. The
   tables above show what fewer types save.
-- **Code-free clutter takes longer than 1 ms** with the default types on, or with recovery on. DataMatrix alone with
-  `setRecovery(0)` stays below 1 ms.
+- **Frames where nothing is read take longer**, because recovery and the search for small modules run there: P95 7.8 ms for
+  code-free clutter with DataMatrix alone (it was about 5 ms before that search was added), 9.7 ms with the default types.
+  `setSmallCodes(0)` and `setRecovery(0)` turn them off; DataMatrix alone then stays below 1 ms.
+- Small modules: below 2 px about 13 % of the test codes were missed. Codes of 32x32 and larger, rectangles and mirrored
+  codes are not covered by that search. It was tested on one real photo only; all other tests of it are synthetic.
 - **Every type except DataMatrix was only tested on synthetic images**, not on real photos yet.
 - **Aztec, rMQR and DMRE are read less often than by zxing-cpp.** Aztec misses about one code in six, some of them undamaged.
 - EAN, UPC, Code 39 and ITF have weak or no checks of their own, so they need two scan lines that agree (UPC-E: three).
@@ -187,6 +206,8 @@ void read(const uint8_t* image, int width, int height, int pitch) {
 - With two slots, one frame can be filled while the other is processed.
 - `setRecovery(n)` runs the second DataMatrix pass on frames with fewer than `n` codes. The default is 1. If you expect four
   codes, use 4, so that one damaged code among good ones is searched for too.
+- `setSmallCodes(n)` searches frames with fewer than `n` codes for very small modules. The default is 1. **For a stack of boxes set
+  it and `setRecovery` to the number of codes you expect**; otherwise the search stops once anything was read.
 - A context is not thread safe. Use one per thread.
 
 ## How it works
@@ -198,6 +219,9 @@ The steps for DataMatrix; QR and linear codes share step 1 and then run beside t
 3. **Sampling:** all sizes are scored, the four corners are refined, and every module gets a soft value.
 4. **Decoding:** the CPU runs Reed-Solomon and GS1 parsing, and rejects results that random modules could produce.
 5. **Recovery:** if too few codes were read, steps 2 and 3 run again from single intact bars.
+6. **Small modules:** if still too few, the image is evened out locally and searched for L corners at the angle of the texture.
+   Many slightly shifted grids are tried, with Reed-Solomon on the GPU to pick the right one. Codes already read then help:
+   their shape shows where to look, and what they have in common (product, date, lot) counts as known for the others.
 
 **QR:** edges whose profile reads 1:1:3:1:1 give the corner squares, triples of them give the grid, the timing pattern
 gives the version, and the grid is fitted to all fixed patterns before sampling.
@@ -221,7 +245,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Photos of damaged or badly printed codes
 - [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp) (Apache 2.0): the comparison decoder and, through its writer,
   the source of independent test symbols.
 - [Zint](https://github.com/zint/zint) and its authors: the barcode generator inside that writer.
-- PVSCodeReader: showed that codes with a smeared finder bar can be read. Two ideas in the recovery pass come from it.
+- PVSCodeReader: showed that codes with a smeared finder bar can be read. Two ideas in the recovery pass come from it,
+  and the search for very small modules follows its approach.
 - [OpenCV](https://opencv.org), [NumPy](https://numpy.org) and [Pillow](https://python-pillow.org): used to make
   the test images.
 - NVIDIA CUDA: the platform everything runs on.
